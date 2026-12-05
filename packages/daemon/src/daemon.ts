@@ -23,6 +23,7 @@ import {
   type Approval,
   type HookRequest,
   type HostSessionInfo,
+  type HookPayload,
   type HubToDaemon,
   type McpRequest,
   type MachineCapabilities,
@@ -95,6 +96,7 @@ import { claudeConfigFor, findTranscriptFiles, inspectSession, purgeSession } fr
 import type { CreateStatusTracker } from './status/types';
 import { SessionStore, type PersistedSession } from './store';
 import { readTranscript } from './transcript';
+import { UploadStore } from './uploads';
 import { dayFormatter, scanCodexUsage, scanUsage } from './usage';
 import {
   historyDelta,
@@ -120,6 +122,19 @@ const GIT_INIT_RESCAN_MS = 2_000;
 const USAGE_INTERVAL_MS = 15 * 60_000;
 /** 多久看一次 claude 版本有沒有變（自動更新）；變了才重跑 `claude --help`（§26.10）。 */
 const CLAUDE_FLAGS_REFRESH_MS = 10 * 60_000;
+/** 清過期上傳檔的間隔（§29）。 */
+const UPLOAD_SWEEP_MS = 6 * 60 * 60_000;
+/** 讀上傳檔直接放行（§29.4）：PermissionRequest 回 allow，Claude Code 畫面顯示「Allowed by PermissionRequest hook」。 */
+const UPLOAD_READ_ALLOW: HookOutput = {
+  hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+};
+
+function readFilePath(payload: HookPayload): unknown {
+  const input = payload.tool_input;
+  return typeof input === 'object' && input !== null && !Array.isArray(input)
+    ? (input as Record<string, unknown>).file_path
+    : undefined;
+}
 /**
  * 審查 S4：e2e 測試（`AGENT_BOARD_E2E=1`）一律要給暫存的 `CODEX_HOME`，不能讀、寫使用者真的 `~/.codex`
  * （用量掃描、resume 檢查、假 codex 留的對話紀錄）。指到真的就拒絕啟動。
@@ -352,6 +367,9 @@ export class Daemon {
   private capabilities: MachineCapabilities | null = null;
   private usageTimer: NodeJS.Timeout | null = null;
   private claudeFlagsTimer: NodeJS.Timeout | null = null;
+  /** 傳檔案給 agent（§29）：存檔、清理、判斷讀取要不要直接放行。 */
+  private readonly uploads: UploadStore;
+  private uploadSweepTimer: NodeJS.Timeout | null = null;
   private usageRunning = false;
   /** 用量回報進行中又被要求一次（例如全部時間的首次掃描剛做完）：做完再跑一次。 */
   private usageAgain = false;
@@ -459,6 +477,7 @@ export class Daemon {
       onMessage: (message) => this.handleHubMessage(message),
       onDisconnected: () => this.handleHubDisconnected(),
     });
+    this.uploads = UploadStore.forDataDir(deps.config.dataDir);
     this.approvals = new ApprovalManager({
       send: (message) => this.send(message),
       dangerRules: () => this.dangerRules,
@@ -701,6 +720,15 @@ export class Daemon {
       );
       this.claudeFlagsTimer.unref();
     }
+    // 上傳檔保留 UPLOAD_RETENTION_DAYS 天：啟動時清一次，之後每 6 小時。
+    void this.sweepUploads();
+    this.uploadSweepTimer = setInterval(() => void this.sweepUploads(), UPLOAD_SWEEP_MS);
+    this.uploadSweepTimer.unref();
+  }
+
+  private async sweepUploads(): Promise<void> {
+    const removed = await this.uploads.sweep();
+    if (removed > 0) log.info(`清掉 ${removed} 個過期的上傳檔`);
   }
 
   /**
@@ -715,6 +743,8 @@ export class Daemon {
     this.usageTimer = null;
     if (this.claudeFlagsTimer) clearInterval(this.claudeFlagsTimer);
     this.claudeFlagsTimer = null;
+    if (this.uploadSweepTimer) clearInterval(this.uploadSweepTimer);
+    this.uploadSweepTimer = null;
     this.clearRevokedTimer();
     this.updater.dispose();
     this.resources.stop();
@@ -1340,6 +1370,8 @@ export class Daemon {
         DAEMON_FEATURES.teamMode,
         // 機器面板「重啟 session host」與 sessionHost.status（CONTRACTS §20.8）。
         DAEMON_FEATURES.sessionHostRestart,
+        // 傳檔案給 agent（CONTRACTS §29）。
+        DAEMON_FEATURES.upload,
       ],
       sessionHost: hostState,
       // 發版與自動更新（CONTRACTS §21）
@@ -1538,6 +1570,9 @@ export class Daemon {
         return;
       case 'fs.gitInit':
         void this.gitInit(message.requestId, message.path);
+        return;
+      case 'upload.write':
+        void this.writeUpload(message);
         return;
       case 'session.inspect':
       case 'session.purge':
@@ -2405,11 +2440,35 @@ export class Daemon {
     }
   }
 
+  /** 傳檔案給 agent（§29）：只收還在跑的 session（hub 也擋了已結束的）。 */
+  private async writeUpload(
+    message: Extract<HubToDaemon, { type: 'upload.write' }>,
+  ): Promise<void> {
+    const outcome = this.sessions.has(message.sessionId)
+      ? await this.uploads.write(message)
+      : { path: null, error: 'session is not running on this machine' };
+    if (outcome.error !== null) log.warn(`上傳檔寫入失敗：${outcome.error}`);
+    this.send({ type: 'upload.writeResult', requestId: message.requestId, ...outcome });
+  }
+
   private async handleHook(request: HookRequest, signal: AbortSignal): Promise<HookOutput> {
     // 啟動時還在接回 session host 的 session：等接完，否則這個 hook 會被當成不認得的 session 丟掉。
     await this.sessionsReady;
     const { event, sessionId, payload } = request;
     const session = this.sessions.get(sessionId);
+    // 使用者透過面板傳給這個 session 的檔案：Claude 用 Read 讀它不必再問（GM 2026-12-06，§29.4）。
+    // 只看 Claude 的 PermissionRequest（Read 是唯讀工具；Bash 等其他工具照舊）；不經過 session.onHook，
+    // 卡片才不會閃一下「等你允許」。
+    if (
+      event === 'PermissionRequest' &&
+      session &&
+      session.agent !== 'codex' &&
+      request.agent !== 'codex' &&
+      payload.tool_name === 'Read' &&
+      this.uploads.isUploadedFile(sessionId, readFilePath(payload))
+    ) {
+      return UPLOAD_READ_ALLOW;
+    }
     if (session) {
       session.onHook(event, payload);
       // Codex 已經有 hook 回報：開起來了，之後結束不算 MCP 設定問題。

@@ -310,3 +310,32 @@ test('英文與窄螢幕：固定用詞，沒有整頁水平捲軸', async ({ pa
     await shot(page, `full-en-${width}`);
   }
 });
+
+test('傳檔案（§29）：按 📎 選檔，路徑貼進終端機、指令框旁顯示結果', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/terminal/s-tests');
+  const full = page.getByTestId('full-s-tests');
+  await expect(full.locator('.xterm-screen')).toBeVisible();
+  await expect(full.getByTestId('upload-s-tests')).toBeEnabled();
+  await withBackend(
+    page,
+    `window.__pasted = [];
+     const paste = b.pasteToSession.bind(b);
+     b.pasteToSession = (id, text) => { window.__pasted.push([id, text]); paste(id, text); };`,
+  );
+  await full.getByTestId('upload-input-s-tests').setInputFiles([
+    { name: '財報 Q3.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') },
+    { name: 'chart.png', mimeType: 'image/png', buffer: Buffer.from('png') },
+  ]);
+  await expect(full.getByTestId('upload-note-s-tests')).toHaveText(
+    '已貼上 2 個檔案，接著輸入問題再送出',
+  );
+  // 一次貼上兩個路徑（有空白的加引號），不按 Enter。全尺寸頁是 WebGL，從 DOM 讀不到畫面，看送出的字。
+  expect(await page.evaluate(() => (window as never as { __pasted: unknown }).__pasted)).toEqual([
+    [
+      's-tests',
+      "'/Users/demo/.agent-board/uploads/s-tests/財報 Q3.pdf' /Users/demo/.agent-board/uploads/s-tests/chart.png ",
+    ],
+  ]);
+  await shot(page, 'upload-done');
+});

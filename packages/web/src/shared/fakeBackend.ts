@@ -1,5 +1,6 @@
 // 假資料後端：只給 demo 模式（?demo=1）與測試使用，正式資料庫一開始是空的（DISPATCH §1.2）。
 import {
+  sanitizeUploadName,
   AUDIT_SYSTEM_USER,
   AUTO_STAFF_DEFAULT,
   READ_ONLY_ROLES,
@@ -1589,6 +1590,26 @@ export function createFakeBackend(): BoardBackend & FakeBackendControls {
     setPauseState(next) {
       pause = structuredClone(next);
       publish();
+    },
+    pasteToSession(sessionId, text) {
+      terminal.emit(sessionId, text);
+    },
+    async uploadFile(sessionId, file) {
+      // 假後端：不真的存檔，回一個看起來像 daemon 資料夾的路徑（e2e 用）。
+      const session = find(sessionId);
+      if (session.endedAt) throw new Error('Session has ended');
+      const name = sanitizeUploadName(file.name || 'file');
+      const path = `/Users/demo/.agent-board/uploads/${sessionId}/${name}`;
+      audit.unshift({
+        id: crypto.randomUUID(),
+        userId: demoUser.id,
+        sessionId,
+        action: 'session.upload',
+        detail: JSON.stringify({ name, size: file.size, path }),
+        at: new Date().toISOString(),
+      });
+      publish();
+      return { path, name, size: file.size };
     },
     sendPrompt(sessionId, text) {
       terminal.emit(sessionId, `${text}\r\n`);

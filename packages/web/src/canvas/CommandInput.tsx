@@ -1,7 +1,22 @@
-import { useEffect, useId, useState, type KeyboardEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 import type { Session } from '@agent-board/protocol';
 import { useT } from '../shared/i18n';
 import { useBoard } from '../shared/store';
+import {
+  filesFrom,
+  hasFiles,
+  uploadAndPaste,
+  useUploadNotes,
+} from '../shared/upload';
 import { errorText } from '../views';
 import { dialogBlock } from './dialogBlock';
 
@@ -17,7 +32,9 @@ export function CommandInput({
   const connected = useBoard((s) => s.connected);
   // 原生對話框在等決定：這裡打的字會被當成選項，改指向核准按鈕（xterm 裡照原生操作）。
   const block = useBoard((s) => dialogBlock(session, s.approvals));
+  const upload = useUploadNotes((s) => s.notes[session.id]);
   const hintId = useId();
+  const fileRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const [msg, setMsg] = useState('');
 
@@ -44,6 +61,21 @@ export function CommandInput({
     }
   };
 
+  /**
+   * 傳檔案（§29）：跟拖進終端機一樣，路徑貼進 session 的輸入列（不按 Enter）；圖片會變成 [Image #N]。
+   * 接著在這裡打問題送出，就會跟檔案一起送。對話框在等決定時不貼（會被當成選項）。
+   */
+  const sendFiles = (files: File[]) => {
+    if (files.length === 0) return;
+    if (block) {
+      setMsg(t('canvas.upload.blocked'));
+      return;
+    }
+    void uploadAndPaste(backend, session.id, files, (pasted) =>
+      backend.pasteToSession(session.id, pasted),
+    );
+  };
+
   // 中文輸入法選字時按的 Enter 不算送出。
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -51,13 +83,64 @@ export function CommandInput({
     send();
   };
 
+  // 在輸入框貼上截圖、把檔案拖到輸入框：一樣傳檔案。純文字照常貼進輸入框。
+  const onPaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const files = filesFrom(e.clipboardData);
+    if (files.length === 0) return;
+    e.preventDefault();
+    sendFiles(files);
+  };
+  const onDragOver = (e: DragEvent<HTMLElement>) => {
+    if (!hasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDrop = (e: DragEvent<HTMLElement>) => {
+    const files = filesFrom(e.dataTransfer);
+    if (files.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sendFiles(files);
+  };
+
+  const disabled = !connected || block !== null;
+  const status = upload?.text || msg;
+
   return (
-    <div className={`cmd-row nodrag${block ? ' blocked' : ''}`}>
+    <div
+      className={`cmd-row nodrag${block ? ' blocked' : ''}`}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
+      <button
+        type="button"
+        className="sm cmd-attach"
+        disabled={disabled || upload?.busy === true}
+        aria-label={t('canvas.upload.aria', { name: session.name })}
+        title={t('canvas.upload.title')}
+        data-testid={`upload-${session.id}`}
+        onClick={() => fileRef.current?.click()}
+      >
+        📎
+      </button>
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        hidden
+        data-testid={`upload-input-${session.id}`}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          // 清掉才選得了同一個檔案第二次。
+          e.target.value = '';
+          sendFiles(files);
+        }}
+      />
       <input
         ref={inputRef}
         className="cmd sm"
         value={text}
-        disabled={!connected || block !== null}
+        disabled={disabled}
         placeholder={t(block ? 'canvas.cmd.blocked' : 'canvas.cmd.placeholder')}
         title={block ? t(`canvas.cmd.hint.${block}`) : undefined}
         aria-label={t('canvas.cmd.aria', { name: session.name })}
@@ -65,10 +148,15 @@ export function CommandInput({
         data-blocked={block ?? undefined}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
       />
-      {msg && (
-        <span className="msg" role="status">
-          {msg}
+      {status && (
+        <span
+          className={`msg${upload ? ' upload-note' : ''}${upload?.failed ? ' failed' : ''}`}
+          role="status"
+          data-testid={upload ? `upload-note-${session.id}` : undefined}
+        >
+          {status}
         </span>
       )}
       {block && (

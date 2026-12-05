@@ -13,6 +13,10 @@ import {
   type User,
   normalizeModelList,
   sameModel,
+  UPLOAD_MAX_BYTES,
+  UPLOAD_NAME_HEADER,
+  UPLOAD_PATH,
+  UploadResult,
 } from '@agent-board/protocol';
 import { z } from 'zod';
 import {
@@ -757,28 +761,65 @@ export function registerRest(app: FastifyInstance, deps: RestDeps): void {
     registerRoute(name);
   }
 
+  function checkAccess(req: FastifyRequest, auth: 'public' | 'user' | 'owner'): void {
+    if (auth !== 'public' && !req.authUser) {
+      throw new HttpError(401, 'unauthenticated', 'Login required');
+    }
+    if (auth === 'owner' && req.authUser?.role !== 'owner') {
+      throw new HttpError(403, 'forbidden', 'Owner role required');
+    }
+    // 深度防禦：SameSite=Strict 之外，改變狀態的請求若帶 Origin 也要同源。
+    const origin = req.headers.origin;
+    if (
+      req.method !== 'GET' &&
+      origin !== undefined &&
+      !isAllowedOrigin(origin, req.headers.host, store.getSettings().publicOrigin)
+    ) {
+      throw new HttpError(403, 'bad_origin', 'Origin not allowed');
+    }
+  }
+
+  /**
+   * 傳檔案給 agent（CONTRACTS §29）：body 就是檔案本身（application/octet-stream），檔名放在
+   * `x-upload-name`（encodeURIComponent 過）。不走 JSON 路由表：只有這一條收得了 50MB，其他維持 1MB。
+   * 權限同打字（登入就能用，terminal.input 也不分角色）。
+   */
+  void app.register(async (scope) => {
+    scope.addContentTypeParser(
+      'application/octet-stream',
+      { parseAs: 'buffer', bodyLimit: UPLOAD_MAX_BYTES },
+      (_req, body, done) => done(null, body),
+    );
+    scope.post(
+      UPLOAD_PATH,
+      {
+        bodyLimit: UPLOAD_MAX_BYTES,
+        onRequest: async (req) => checkAccess(req, 'user'),
+      },
+      async (req) => {
+        if (!Buffer.isBuffer(req.body)) {
+          throw new HttpError(415, 'invalid_upload', 'Send the file as application/octet-stream');
+        }
+        const header = req.headers[UPLOAD_NAME_HEADER];
+        let name = '';
+        try {
+          name = decodeURIComponent(typeof header === 'string' ? header : '');
+        } catch {
+          throw new HttpError(400, 'invalid_upload', 'Invalid file name');
+        }
+        const { id } = req.params as { id: string };
+        const result = await hub.uploadFile(req.authUser!.id, id, name.slice(0, 1024), req.body);
+        return UploadResult.parse(result);
+      },
+    );
+  });
+
   function registerRoute<N extends RouteName>(name: N): void {
     const def: Routes[N] & { body?: z.ZodType; query?: z.ZodType } = routes[name];
     app.route({
       method: def.method,
       url: def.path,
-      onRequest: async (req) => {
-        if (def.auth !== 'public' && !req.authUser) {
-          throw new HttpError(401, 'unauthenticated', 'Login required');
-        }
-        if (def.auth === 'owner' && req.authUser?.role !== 'owner') {
-          throw new HttpError(403, 'forbidden', 'Owner role required');
-        }
-        // 深度防禦：SameSite=Strict 之外，改變狀態的請求若帶 Origin 也要同源。
-        const origin = req.headers.origin;
-        if (
-          req.method !== 'GET' &&
-          origin !== undefined &&
-          !isAllowedOrigin(origin, req.headers.host, store.getSettings().publicOrigin)
-        ) {
-          throw new HttpError(403, 'bad_origin', 'Origin not allowed');
-        }
-      },
+      onRequest: async (req) => checkAccess(req, def.auth),
       handler: async (req, reply) => {
         const ctx = {
           user: req.authUser,

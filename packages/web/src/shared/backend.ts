@@ -1,6 +1,7 @@
 // 畫面只透過這個介面存取資料。Phase 1 接 fakeBackend，Phase 2 由 Lead 接真 hub。
 import type {
   GitInitResult,
+  UploadResult,
   Approval,
   ApprovalDecision,
   AuditEntry,
@@ -232,6 +233,16 @@ export interface BoardBackend {
   /** 永久刪除已封存且已結束的 session（只有 owner）。回傳每一項清理的結果。 */
   deleteSession(id: string, options: PurgeOptions): Promise<PurgeResult>;
   sendPrompt(sessionId: string, text: string): void;
+  /**
+   * 傳檔案給 agent（CONTRACTS §29）：存到 session 所在的機器（工作資料夾外的暫存區），回傳路徑。
+   * 貼進終端機由呼叫端做（shared/upload.ts 的 uploadAndPaste）。已結束、離線、daemon 太舊會丟錯。
+   */
+  uploadFile(sessionId: string, file: File): Promise<UploadResult>;
+  /**
+   * 把傳好的檔案路徑「貼上」到 session 的輸入列（bracketed paste，不按 Enter）。沒有 xterm 的地方用；
+   * 只在使用者自己傳檔案後呼叫（no-llm 審查：docs/no-llm-review.md「傳檔案」）。
+   */
+  pasteToSession(sessionId: string, text: string): void;
 
   /**
    * 全部暫停（P2 項目三，CONTRACTS §12）。finish_turn 擋自動送字與自動開新 session；interrupt 另外對每個 RUN 送 Esc，

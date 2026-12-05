@@ -140,6 +140,14 @@ registerMessages('zh-TW', {
   'canvas.cmd.hint.question': '在等你回答提問。按「檢視並決定」作答，或放大進終端機直接回答。',
   'canvas.cmd.hint.plan': '在等你審計畫。按「審核計畫」，或放大進終端機直接回答。',
   'canvas.cmd.blockedSend': '沒送出：對話框在等你決定，這裡打的字會被當成選項。',
+  'canvas.upload.aria': '傳檔案給 {name}',
+  'canvas.upload.title': '傳檔案給 agent（也可以把檔案拖進終端機，或在終端機貼上截圖）',
+  'canvas.upload.busy': '上傳中…（{n} 個檔案）',
+  'canvas.upload.done': '已貼上 {n} 個檔案，接著輸入問題再送出',
+  'canvas.upload.failed': '{name} 沒傳成：{detail}',
+  'canvas.upload.tooLarge': '{name} 超過 {max}MB，沒傳',
+  'canvas.upload.tooMany': '一次最多 {max} 個檔案',
+  'canvas.upload.blocked': '對話框在等你決定，先處理再傳檔案',
   'canvas.size.other':
     '這個終端機的尺寸由另一個畫面決定，這裡縮放顯示。在終端機裡點一下或打字，就改用這個畫面的大小。',
   'canvas.menu.aria': '{name} 的更多動作',
@@ -333,6 +341,15 @@ registerMessages('en', {
   'canvas.cmd.hint.plan':
     'A plan is waiting for review. Press "Review plan", or zoom into the terminal to answer there.',
   'canvas.cmd.blockedSend': 'Not sent: a dialog is waiting, and this text would pick an option.',
+  'canvas.upload.aria': 'Send files to {name}',
+  'canvas.upload.title':
+    'Send files to the agent (you can also drop files on the terminal or paste a screenshot there)',
+  'canvas.upload.busy': 'Uploading… ({n} files)',
+  'canvas.upload.done': 'Pasted {n} files. Type your question and send.',
+  'canvas.upload.failed': '{name} was not sent: {detail}',
+  'canvas.upload.tooLarge': '{name} is larger than {max} MB and was not sent',
+  'canvas.upload.tooMany': 'Up to {max} files at a time',
+  'canvas.upload.blocked': 'A dialog is waiting for you. Decide it first, then send files.',
   'canvas.size.other':
     "Another screen sets this terminal's size, so it is scaled to fit here. Click or type in the terminal to use this screen's size.",
   'canvas.menu.aria': 'More actions for {name}',

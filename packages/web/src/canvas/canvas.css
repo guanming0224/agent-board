@@ -121,6 +121,31 @@ input.cmd {
   flex-shrink: 0;
   white-space: nowrap;
 }
+/* 傳檔案（§29）：📎 鈕固定大小；結果訊息可能很長（檔名＋原因），自己一行、可以換行 */
+.cmd-attach {
+  flex-shrink: 0;
+}
+.cmd-row:has(.upload-note) {
+  flex-wrap: wrap;
+}
+/* 換行時輸入框仍和 📎 同一行（width: 100% 會把它擠到下一行） */
+.cmd-row:has(.upload-note) input.cmd {
+  flex: 1 1 0;
+  width: auto;
+}
+.cmd-row .msg.upload-note {
+  flex: 1 0 100%;
+  white-space: normal;
+  font-size: var(--fs-sm);
+}
+.cmd-row .msg.upload-note.failed {
+  color: var(--fault);
+}
+/* 檔案拖到終端機上方：外框虛線表示放得下（只在拖曳時出現） */
+[data-terminal-session][data-file-over] {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
 /* 原生對話框在等決定：輸入框停用，下面一行說明要去哪裡處理 */
 .cmd-row.blocked {
   flex-wrap: wrap;

@@ -14,6 +14,9 @@ import {
   type SessionHostState,
   ClientToHub,
   DAEMON_FEATURES,
+  UPLOAD_CHUNK_BYTES,
+  UPLOAD_MAX_BYTES,
+  type UploadResult,
   allowedModelOptions,
   findCodexModel,
   isSafeModelName,
@@ -160,12 +163,15 @@ export interface Timing {
   staffRequestTtlMs: number;
   /** 一鍵 git init（§24）等 daemon 回覆的上限：大資料夾 add／commit 要時間（daemon 每步上限 5 分鐘）。 */
   gitInitTimeoutMs: number;
+  /** 傳檔案（§29）每一塊等 daemon 回覆的上限。 */
+  uploadChunkTimeoutMs: number;
 }
 
 export const DEFAULT_TIMING: Timing = {
   heartbeatMs: 30_000,
   browseTimeoutMs: 10_000,
   gitInitTimeoutMs: 11 * 60_000,
+  uploadChunkTimeoutMs: 30_000,
   createTimeoutMs: 120_000,
   helloTimeoutMs: 10_000,
   pushRetryMs: 5_000,
@@ -241,7 +247,8 @@ type DaemonRequest = Extract<
       | 'session.inspect'
       | 'session.purge'
       | 'session.transcript'
-      | 'review.prepare';
+      | 'review.prepare'
+      | 'upload.write';
   }
 >;
 type DaemonReply = Extract<
@@ -253,7 +260,8 @@ type DaemonReply = Extract<
       | 'session.inspectResult'
       | 'session.purgeResult'
       | 'session.transcriptResult'
-      | 'review.prepared';
+      | 'review.prepared'
+      | 'upload.writeResult';
   }
 >;
 
@@ -892,6 +900,7 @@ export class Hub {
       case 'session.purgeResult':
       case 'session.transcriptResult':
       case 'review.prepared':
+      case 'upload.writeResult':
         this.onDaemonReply(conn, msg);
         return;
       case 'review.side':
@@ -3445,6 +3454,75 @@ export class Hub {
           : { code: result.code }),
       }),
     );
+  }
+
+  /**
+   * 傳檔案給 agent（CONTRACTS §29）：分塊送到 session 所在的 daemon，存在工作資料夾外的暫存區，回傳絕對路徑。
+   * 貼進終端機由網頁做（走一般的 terminal.input，跟使用者自己貼上一樣）。已結束、離線、daemon 太舊都擋。
+   * 一律記 audit（檔名、大小、路徑，不記內容）。
+   */
+  async uploadFile(
+    userId: string,
+    sessionId: string,
+    rawName: string,
+    data: Buffer,
+  ): Promise<UploadResult> {
+    const session = this.requireSession(sessionId);
+    if (session.endedAt !== null) throw conflict('session_ended', 'Session has ended');
+    if (data.length > UPLOAD_MAX_BYTES) {
+      throw new HttpError(413, 'upload_too_large', `File is larger than ${UPLOAD_MAX_BYTES} bytes`);
+    }
+    const conn = this.daemonFor(session.machineId);
+    if (!conn) throw conflict('machine_offline', 'Machine is offline');
+    if (!conn.features.has(DAEMON_FEATURES.upload)) {
+      throw conflict(
+        'daemon_too_old',
+        'The daemon on this machine is too old to receive files; update it first',
+      );
+    }
+    const name = rawName.trim() || 'file';
+    const uploadId = randomUUID();
+    let path: string | null = null;
+    for (let offset = 0; ; offset += UPLOAD_CHUNK_BYTES) {
+      const last = offset + UPLOAD_CHUNK_BYTES >= data.length;
+      const reply = await this.askDaemon(
+        session.machineId,
+        'upload.writeResult',
+        this.timing.uploadChunkTimeoutMs,
+        (requestId) => ({
+          type: 'upload.write',
+          requestId,
+          sessionId,
+          uploadId,
+          name,
+          offset,
+          data: data.subarray(offset, offset + UPLOAD_CHUNK_BYTES).toString('base64'),
+          last,
+        }),
+      );
+      if (reply.error !== null) {
+        this.audit(
+          userId,
+          sessionId,
+          'session.upload_failed',
+          JSON.stringify({ name, size: data.length, error: reply.error }),
+        );
+        throw new HttpError(502, 'upload_failed', reply.error);
+      }
+      if (last) {
+        path = reply.path;
+        break;
+      }
+    }
+    if (path === null) throw new HttpError(502, 'upload_failed', 'Daemon returned no path');
+    const saved = path.split(/[\\/]/).pop() || name;
+    this.audit(
+      userId,
+      sessionId,
+      'session.upload',
+      JSON.stringify({ name: saved, size: data.length, path }),
+    );
+    return { path, name: saved, size: data.length };
   }
 
   // ── 封存、刪除、看舊資料（CONTRACTS §9） ─────────────────

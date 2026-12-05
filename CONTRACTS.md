@@ -1560,3 +1560,51 @@ GM 問「隊長每次都會記得叫隊友嗎？」——不會：守則原本�
 - web `usage/history.test.ts`（月彙總、跨年、補 0、依機器／來源堆疊、篩選、分布、範圍、空資料、月份防呆）；e2e `flows-usage.spec.ts`（桌面：切全部、說明與已移除機器、表格「月份」、只看 Codex、依代理堆疊、選已移除的機器、切回 30 天；全部機器沒細項仍可打開歷史；手機：整頁不橫向捲）。
 - **審查修正後重量**（2026-11-22，同一份假資料、快取格式 v2）：首次全掃 1.72 秒、RSS 峰值多約 89MB、事件迴圈最大延遲 19ms；沒變動 58ms；20 個檔往後加 76ms；重啟讀快取 68ms；快取檔 6.5MB（鍵改成 sha256 後大小不變）。
 - **未驗證**：真機上的首次全掃時間與記憶體（只用假資料量）；Claude Code 是否會改寫既有 JSONL 中段（假設只往後加；改寫會被尾巴雜湊抓到而整檔重讀，但只改中段且大小、尾巴都不變的情況抓不到）；舊 hub＋新 daemon、舊 daemon＋新 hub 沒有實機混跑（依 welcome 欄位與 zod 行為推論，單元測試涵蓋）。
+
+## 29. 傳檔案給 agent（GM 2026-12-06）
+
+GM 需求：在面板上把文件、圖片、資料丟給 agent 看，操作要跟在一般 Claude CLI 裡一樣；傳的檔案 Claude 讀取時不要再問（「我傳了就是要給你看」）。
+
+### 29.1 CLI 怎麼做、面板怎麼對應
+
+- CLI 不「上傳」：把檔案拖進終端機＝終端機把**路徑貼上**；Claude Code 看到貼上的圖片路徑會變成 `[Image #N]`，其他檔案留路徑、之後用 Read 讀。Ctrl+V 截圖讀的是**它那台電腦**的剪貼簿，遠端用不了。
+- 面板：檔案先送到 agent 所在的機器，再把路徑**貼上**到終端機（不按 Enter）。三個入口：把檔案拖到終端機（畫布卡或全尺寸頁）、在終端機或指令框貼上截圖／檔案、按指令框左邊的 📎 選檔（手機也能用）。指令框的路徑也是貼進終端機的輸入列，接著在指令框打問題送出就會一起送。
+- 實測（Claude Code 2.1.337，2026-12-06）：bracketed paste 的圖片路徑——原樣、空白用 `\` 跳脫、單引號包起來——三種都變成 `[Image #1]`。
+
+### 29.2 存放（GM 選 A：工作資料夾外）
+
+- `<daemon dataDir>/uploads/<sessionId>/<清理後的檔名>`（`packages/daemon/src/uploads.ts`）。不在專案裡、不會進 git。資料夾 0700、檔案 0600（Windows 靠資料夾 ACL）。
+- 檔名：`protocol/src/upload.ts` 的 `sanitizeUploadName`——只留最後一段、拿掉控制字元／Windows 不允許的字元／引號／`$`、`` ` ``，開頭不能是 `.`、結尾不能是空白或 `.`，Windows 保留名加 `_`，主檔名最多 120 字（保留副檔名），中文保留。同名加 `-2`、`-3`（最多 999）。
+- 上限：單檔 `UPLOAD_MAX_BYTES`（50MB），一次最多 `UPLOAD_MAX_FILES`（10）個（網頁擋）。
+- 保留 `UPLOAD_RETENTION_DAYS`（30）天：daemon 啟動時與每 6 小時清過期檔、放超過 1 天的暫存檔、空資料夾、捷徑（`UploadStore.sweep`）。
+
+### 29.3 傳輸
+
+- 網頁 → hub：`POST /api/sessions/:id/uploads`（`UPLOAD_PATH`），body 是檔案本身 `application/octet-stream`，檔名在 `x-upload-name`（encodeURIComponent）。不走 JSON 路由表（那邊 body 上限 1MB）；這條在自己的 Fastify scope 裡收到 50MB。權限：登入就能用（跟打字一樣，member 也可以），同源檢查同其他 REST。回 `UploadResult { path, name, size }`。錯誤：401／403 bad_origin／404／409 `session_ended`、`machine_offline`、`daemon_too_old`／413（超過上限）／415（不是 octet-stream）／502 `upload_failed`／504。
+- hub → daemon：`upload.write { requestId, sessionId, uploadId, name, offset, data(base64), last }`，每塊 1MiB（`UPLOAD_CHUNK_BYTES`），一塊一塊等 `upload.writeResult { requestId, path|null, error|null }`（`askDaemon`，每塊 30 秒）。daemon 第一塊用 `wx` 開 `.part-<uploadId>`，之後 offset 必須等於暫存檔大小，最後一塊改正式檔名、回真實絕對路徑；任何失敗刪暫存檔，不續傳。只收這台**正在跑**的 session。
+- 相容：daemon hello `features` 有 `session.upload`（`DAEMON_FEATURES.upload`）才送；舊 daemon → 409 `daemon_too_old`。舊 hub 沒有這條路由 → 網頁顯示 404 錯誤。
+- audit：`session.upload`（`{ name, size, path }`）、`session.upload_failed`（`{ name, size, error }`）。不記內容。
+
+### 29.4 讀取不再詢問（GM 2026-12-06）
+
+- daemon 收到 Claude 的 `PermissionRequest`：工具是 `Read`、`tool_input.file_path` 換成真實路徑後**直接放在這個 session 自己的上傳資料夾裡**（不是暫存檔）→ 回 `decision: { behavior: 'allow' }`，不送 approval、不經過 `session.onHook`（卡片不會閃「等你允許」）。實測 Claude Code 2.1.337 會顯示「Allowed by PermissionRequest hook」並直接讀。
+- 只有 Read：Edit／Write／Bash（例如用 python 讀 xlsx）照原本的審批流程。別的 session 的上傳檔、上傳資料夾外的路徑、`..` 繞路、指到外面的捷徑都不算（兩邊都先 realpath）。Codex session 不套用（Codex 的審批格式不同，第一版不做）。
+- 使用者自己的 `permissions.deny`（例如 `Read(**/.env)`、`Read(**/credentials*)`）比 hook 先生效：檔名命中就讀不到（照設計）。
+- 若使用者設定本來就允許 Read（例如全域 `permissions.allow` 有 `Read`），根本不會有 PermissionRequest，行為一樣。
+
+### 29.5 網頁
+
+- `shared/upload.ts`：`uploadAndPaste`（一個一個傳、全部傳完把成功的路徑一次貼上；同一個 session 上一批沒傳完不接新的）、`filesFrom`（files 或 items 裡的檔案，截圖貼上用）、`useUploadNotes`（每個 session 最新一則結果，指令框旁顯示 6 秒；失敗紅字）。
+- 貼上：有 xterm 用 `TerminalController.pasteText`（xterm `paste()`，自己看 bracketed paste 模式）；沒有 xterm（指令框、終端機已拆掉）用 `backend.pasteToSession`（`\x1b[200~…\x1b[201~`）。貼的內容是 `uploadPasteText`：安全字元的路徑原樣、其他用單引號，最後一個空白，不送 Enter。
+- 終端機外框在拖曳檔案經過時加 `data-file-over`（虛線外框）；檔案沒放準時 `main.tsx` 擋掉瀏覽器「整頁打開檔案」的預設行為。
+- 指令框對話框在等決定時（`dialogBlock`）不傳（路徑會被當成選項）。
+
+### 29.6 no-llm
+
+- 沒有新的送字寫法：貼路徑走既有的 `controller.ts` 與 `hubBackend.ts` 的 `terminal.input`（`check:no-llm` 46 處不變），只在使用者動作後、只送路徑、不送 Enter。daemon／hub 不送字。讀取放行是 hook 的權限決定，不是 `additionalContext`。見 `docs/no-llm-review.md`。
+
+### 29.7 未驗證
+
+- Windows：路徑含 `\` 時 Claude Code 是否同樣把貼上的圖片路徑變成 `[Image #N]`（只在 macOS 實測）；資料夾路徑含空白時單引號在 Windows 版 Claude Code 的解讀。
+- iOS Safari 選檔與貼上截圖（只在桌面 Chromium／WebKit 測）。
+- Codex 收到貼上的圖片路徑會不會當圖片（Codex 只貼路徑，第一版不保證）。

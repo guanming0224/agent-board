@@ -2,6 +2,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FakeTerminalStream } from '../src/shared/fakeBackend';
+import { useBoard } from '../src/shared/store';
 import type { TerminalServerMessage, TerminalStream } from '../src/shared/terminal-contract';
 import { TerminalView } from '../src/terminal';
 import { terminalForTest } from '../src/terminal/controller';
@@ -39,6 +40,21 @@ class HarnessStream extends FakeTerminalStream {
 }
 
 const stream = new HarnessStream();
+
+/** 傳檔案（§29）：假的 uploadFile，記下收到的檔名；名稱含 fail 的回錯誤。 */
+const uploaded: string[] = [];
+useBoard.setState({
+  backend: {
+    ...useBoard.getState().backend,
+    uploadFile: async (sessionId: string, file: File) => {
+      if (file.name.includes('fail')) throw new Error('disk full');
+      uploaded.push(file.name);
+      return { path: `/data/uploads/${sessionId}/${file.name}`, name: file.name, size: file.size };
+    },
+    pasteToSession: (sessionId: string, text: string) =>
+      stream.send({ type: 'terminal.input', sessionId, data: text }),
+  },
+});
 
 /** TerminalView 已經套用的 visible；React 的 state 更新與 effect 都是非同步的，測試要等這個。 */
 let appliedVisible: boolean | null = null;
@@ -111,6 +127,8 @@ const api = {
     return null;
   },
   selectAll: () => term().selectAll(),
+  uploaded: () => [...uploaded],
+  fileOver: () => container().dataset.fileOver !== undefined,
   visibleApplied: () => appliedVisible,
   setVisible: (_visible: boolean) => {},
   setFrame: (_width: number, _height: number) => {},

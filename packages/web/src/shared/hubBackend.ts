@@ -5,6 +5,8 @@ import {
   SEARCH_DEEP_DEADLINE_MS,
   SEARCH_DEEP_GRACE_MS,
   TeamModeInfo,
+  UPLOAD_NAME_HEADER,
+  UPLOAD_PATH,
   WS_PATHS,
 } from '@agent-board/protocol';
 import { isNewerZoneGroups, progressOwnerKey, progressOwnerOf } from '@agent-board/protocol';
@@ -24,6 +26,7 @@ import type {
   StaffRequest,
   StaffActivity,
   Review,
+  UploadResult,
   User,
   ZoneGroups,
 } from '@agent-board/protocol';
@@ -36,6 +39,7 @@ import type {
   TeamChange,
 } from './backend';
 import type { TerminalServerMessage, TerminalStream } from './terminal-contract';
+import { bracketedPaste } from './upload';
 
 /** LoginPage 依這三個欄位決定訊息。 */
 export class ApiRequestError extends Error {
@@ -583,6 +587,30 @@ export function createHubBackend() {
         () => hub.send({ type: 'terminal.input', sessionId, data: '\r' }),
         PROMPT_ENTER_DELAY_MS,
       );
+    },
+    pasteToSession(sessionId, text) {
+      hub.send({ type: 'terminal.input', sessionId, data: bracketedPaste(text) });
+    },
+    async uploadFile(sessionId, file) {
+      const res = await fetch(UPLOAD_PATH.replace(':id', encodeURIComponent(sessionId)), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/octet-stream',
+          [UPLOAD_NAME_HEADER]: encodeURIComponent(file.name || 'file'),
+        },
+        body: file,
+      });
+      const body = (await res.json().catch(() => null)) as
+        (UploadResult & { code?: string; message?: string }) | null;
+      if (!res.ok || body === null) {
+        if (res.status === 401) location.hash = '#/login';
+        throw new ApiRequestError(
+          res.status,
+          body?.code ?? 'request_failed',
+          res.status === 413 ? 'File is too large' : (body?.message ?? `HTTP ${res.status}`),
+        );
+      }
+      return body;
     },
     async pauseBoard(mode) {
       const seq = hub.pauseSeq;

@@ -6,6 +6,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { TerminalMaskGate, useMaskMode } from '../security';
 import type { TerminalStream } from '../shared/terminal-contract';
+import { filesFrom, hasFiles } from '../shared/upload';
 import { TerminalFeed, type TerminalSizeMessage, type TerminalSnapshotMessage } from './feed';
 import { ImeInputGuard, classifyKey, isOpenableLink } from './input';
 import { ResizeGate, SizeOwnership, debounce, followScale, type SizeOwner } from './resize';
@@ -23,6 +24,11 @@ export interface TerminalOptions {
   webgl?: boolean;
   /** WebGL 配額；預設全頁共用的那一份。 */
   budget?: WebglBudget;
+  /**
+   * 拖進終端機或在終端機貼上的檔案（CONTRACTS §29）。不給就不接，瀏覽器照預設處理。
+   * 傳完要把路徑貼回來用 `pasteText`。
+   */
+  onFiles?: (files: File[]) => void;
 }
 
 const terminals = new WeakMap<HTMLElement, Terminal>();
@@ -107,6 +113,7 @@ export class TerminalController implements WebglClient {
     });
 
     this.listenFocus();
+    if (options.onFiles) this.listenFiles(options.onFiles);
 
     this.observer.observe(container);
     if (shown) this.fitLocally();
@@ -162,6 +169,15 @@ export class TerminalController implements WebglClient {
 
   focus(): void {
     this.term.focus();
+  }
+
+  /**
+   * 像使用者貼上一樣送字（xterm 看終端機有沒有開 bracketed paste 自己包）。傳檔案後貼路徑用：
+   * Claude Code 收到「貼上」的圖片路徑才會變成 [Image #N]。
+   */
+  pasteText(text: string): void {
+    if (this.disposed || !text) return;
+    this.term.paste(text);
   }
 
   /** 改捲動保留行數。變多時重拿快照，已經被截掉的歷史才補得回來（例如小卡展開）。 */
@@ -229,6 +245,69 @@ export class TerminalController implements WebglClient {
     // 聚焦中的終端機優先拿 WebGL。
     this.container.addEventListener('focusin', () => this.setFocus(true), options);
     this.container.addEventListener('focusout', () => this.setFocus(false), options);
+  }
+
+  /**
+   * 拖放與貼上檔案（§29）。外框加 data-file-over 顯示可以放下（樣式畫在外框，不疊在 xterm 裡）。
+   * 貼上在 capture 階段攔：剪貼簿有檔案（截圖）才攔，純文字照 xterm 原本的貼上。
+   */
+  private listenFiles(onFiles: (files: File[]) => void): void {
+    const options = { signal: this.listeners.signal };
+    let depth = 0;
+    const clear = () => {
+      depth = 0;
+      delete this.container.dataset.fileOver;
+    };
+    this.container.addEventListener(
+      'dragenter',
+      (event) => {
+        if (!hasFiles(event.dataTransfer)) return;
+        depth += 1;
+        this.container.dataset.fileOver = '';
+      },
+      options,
+    );
+    this.container.addEventListener(
+      'dragover',
+      (event) => {
+        if (!hasFiles(event.dataTransfer)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      },
+      options,
+    );
+    this.container.addEventListener(
+      'dragleave',
+      () => {
+        depth = Math.max(0, depth - 1);
+        if (depth === 0) clear();
+      },
+      options,
+    );
+    this.container.addEventListener(
+      'drop',
+      (event) => {
+        clear();
+        const files = filesFrom(event.dataTransfer);
+        if (files.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.claimSize();
+        onFiles(files);
+      },
+      options,
+    );
+    this.container.addEventListener(
+      'paste',
+      (event) => {
+        const files = filesFrom(event.clipboardData);
+        if (files.length === 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onFiles(files);
+      },
+      { capture: true, signal: this.listeners.signal },
+    );
   }
 
   private setFocus(focused: boolean): void {

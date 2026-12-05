@@ -1,5 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
+import { useBoard } from '../shared/store';
 import type { TerminalViewProps } from '../shared/terminal-contract';
+import { uploadAndPaste } from '../shared/upload';
 import { TerminalController } from './controller';
 
 const containerStyle: CSSProperties = {
@@ -25,6 +27,9 @@ export function TerminalView({
   // callback 換了不重建終端機，用 ref 拿最新的。
   const onSizeOwnerRef = useRef(onSizeOwnerChange);
   onSizeOwnerRef.current = onSizeOwnerChange;
+  const backend = useBoard((s) => s.backend);
+  const backendRef = useRef(backend);
+  backendRef.current = backend;
 
   useEffect(() => {
     const controller = new TerminalController(
@@ -33,7 +38,17 @@ export function TerminalView({
       stream,
       visible,
       (owner) => onSizeOwnerRef.current?.(owner),
-      { scrollback, webgl },
+      {
+        scrollback,
+        webgl,
+        // 拖進來或貼上的檔案：傳到 agent 那台機器，再把路徑貼進這個終端機（§29）。
+        onFiles: (files) =>
+          void uploadAndPaste(backendRef.current, sessionId, files, (text) => {
+            // 傳的時候換頁了（這個終端機已拆掉）：照樣貼進 session，不讓路徑不見。
+            if (controllerRef.current) controllerRef.current.pasteText(text);
+            else backendRef.current.pasteToSession(sessionId, text);
+          }),
+      },
     );
     controllerRef.current = controller;
     return () => {

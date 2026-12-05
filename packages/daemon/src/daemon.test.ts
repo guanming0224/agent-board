@@ -1170,6 +1170,64 @@ describe('hook 與 approval（走真的 socket）', () => {
     expect(resolved).toMatchObject({ approvalId: approval.id, by: 'web' });
   });
 
+  it('傳檔案（§29）：hello 宣告功能；upload.write 存檔回路徑；讀這個檔不問、讀別的照問', async () => {
+    expect(h.hellos()[0]?.features).toContain('session.upload');
+    h.hub.send({
+      type: 'upload.write',
+      requestId: 'u1',
+      sessionId: 's1',
+      uploadId: 'upload-test-1',
+      name: '資料 表.csv',
+      offset: 0,
+      data: Buffer.from('a,b\n1,2\n').toString('base64'),
+      last: true,
+    });
+    const reply = await h.hub.waitFor('upload.writeResult', (m) => m.requestId === 'u1');
+    expect(reply.error).toBeNull();
+    expect(reply.path).toBe(realpathSync(join(h.dataDir, 'uploads', 's1', '資料 表.csv')));
+    expect(readFileSync(reply.path!, 'utf8')).toBe('a,b\n1,2\n');
+
+    const allowed = await client.request('s1', 'PermissionRequest', {
+      tool_name: 'Read',
+      tool_input: { file_path: reply.path },
+    });
+    expect(allowed.output).toEqual({
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+    });
+    // 直接放行：不送 approval，卡片也不變成等你允許。
+    expect(h.hub.received.some((m) => m.type === 'approval.requested')).toBe(false);
+
+    // 同一個檔案、別的工具（Edit）：照原本的流程等人決定。
+    const pending = client.request('s1', 'PermissionRequest', {
+      tool_name: 'Edit',
+      tool_input: { file_path: reply.path },
+    });
+    const { approval } = await h.hub.waitFor('approval.requested');
+    expect(approval.toolName).toBe('Edit');
+    h.hub.send({
+      type: 'approval.decide',
+      approvalId: approval.id,
+      sessionId: 's1',
+      decision: { behavior: 'deny', reason: 'no' },
+    });
+    await pending;
+  });
+
+  it('傳檔案（§29）：不在這台跑的 session 不收', async () => {
+    h.hub.send({
+      type: 'upload.write',
+      requestId: 'u2',
+      sessionId: 'ghost',
+      uploadId: 'upload-test-2',
+      name: 'x.txt',
+      offset: 0,
+      data: '',
+      last: true,
+    });
+    const reply = await h.hub.waitFor('upload.writeResult', (m) => m.requestId === 'u2');
+    expect(reply).toMatchObject({ path: null, error: expect.stringMatching(/not running/) });
+  });
+
   it('危險指令：用 hub.welcome 的規則，命中卡住等決定；未命中立刻 null', async () => {
     const safe = await client.request('s1', 'PreToolUse', {
       tool_name: 'Bash',

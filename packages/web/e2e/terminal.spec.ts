@@ -369,3 +369,67 @@ test.describe('visible', () => {
     await expectResizeSettled(page);
   });
 });
+
+test.describe('傳檔案（CONTRACTS §29）', () => {
+  /** 在終端機上放下檔案（或貼上）：瀏覽器裡用 DataTransfer 造事件。 */
+  const dropFiles = (page: Page, kind: 'drop' | 'paste', names: string[]) =>
+    page.evaluate(
+      ({ kind, names }) => {
+        const data = new DataTransfer();
+        for (const name of names) data.items.add(new File(['x'], name, { type: 'image/png' }));
+        const container = document.querySelector<HTMLElement>('[data-terminal-session]')!;
+        if (kind === 'drop') {
+          const target = container.querySelector('.xterm-screen')!;
+          for (const type of ['dragenter', 'dragover', 'drop']) {
+            target.dispatchEvent(
+              new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }),
+            );
+          }
+        } else {
+          container
+            .querySelector('textarea')!
+            .dispatchEvent(
+              new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+            );
+        }
+      },
+      { kind, names },
+    );
+
+  test('拖進終端機：傳完把路徑貼上（有空白的加引號、最後一個空白、不按 Enter）', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => window.__harness.clearSent());
+    await dropFiles(page, 'drop', ['a.png', 'my notes.txt']);
+    await expect
+      .poll(() => inputs(page))
+      .toContain("/data/uploads/e2e/a.png '/data/uploads/e2e/my notes.txt' ");
+    expect(await page.evaluate(() => window.__harness.uploaded())).toEqual([
+      'a.png',
+      'my notes.txt',
+    ]);
+    expect((await inputs(page)).join('')).not.toContain('\r');
+    expect(await page.evaluate(() => window.__harness.fileOver())).toBe(false);
+  });
+
+  test('拖曳經過時外框標示可以放下', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], 'a.png'));
+      document
+        .querySelector('[data-terminal-session] .xterm-screen')!
+        .dispatchEvent(new DragEvent('dragenter', { dataTransfer: data, bubbles: true }));
+    });
+    expect(await page.evaluate(() => window.__harness.fileOver())).toBe(true);
+  });
+
+  test('在終端機貼上截圖：一樣傳檔案；失敗的不貼', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => window.__harness.clearSent());
+    await dropFiles(page, 'paste', ['image.png', 'fail.png']);
+    await expect.poll(() => inputs(page)).toContain('/data/uploads/e2e/image.png ');
+    expect((await inputs(page)).join('')).not.toContain('fail.png');
+  });
+});

@@ -57,6 +57,7 @@ import {
   SearchItem,
 } from './search';
 import { GIT_INIT_FEATURE, GitInitResult } from './gitInit';
+import { UPLOAD_FEATURE, UploadWrite, UploadWriteResult } from './upload';
 import {
   CODEX_EFFORTS_BY_MODEL_FEATURE,
   MODEL_OPTIONS_FEATURE,
@@ -108,6 +109,8 @@ export const DAEMON_FEATURES = {
    * 舊 daemon 沒有：hub 拒絕團隊模式（409 team_mode_unavailable），網頁停用開關。
    */
   teamMode: TEAM_MODE_FEATURE,
+  /** 認得 `upload.write`（傳檔案給 agent，CONTRACTS §29）。舊 daemon 沒有：hub 回 409 daemon_too_old。 */
+  upload: UPLOAD_FEATURE,
 } as const;
 
 export const TerminalSignal = z.enum(['escape', 'ctrl_c', 'terminate']);
@@ -406,6 +409,7 @@ export const DaemonToHub = z.discriminatedUnion('type', [
   }),
   ReviewPrepared,
   ReviewSideUpdate,
+  UploadWriteResult,
 ]);
 export type DaemonToHub = z.infer<typeof DaemonToHub>;
 
@@ -547,6 +551,7 @@ export const HubToDaemon = z.discriminatedUnion('type', [
   ReviewPrepareRequest,
   ReviewRunRequest,
   ReviewCancelRequest,
+  UploadWrite,
 ]);
 export type HubToDaemon = z.infer<typeof HubToDaemon>;
 
