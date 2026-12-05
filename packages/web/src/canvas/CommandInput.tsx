@@ -14,6 +14,8 @@ import { useBoard } from '../shared/store';
 import {
   filesFrom,
   hasFiles,
+  pastedFiles,
+  pastePending,
   uploadAndPaste,
   useUploadNotes,
 } from '../shared/upload';
@@ -83,9 +85,9 @@ export function CommandInput({
     send();
   };
 
-  // 在輸入框貼上截圖、把檔案拖到輸入框：一樣傳檔案。純文字照常貼進輸入框。
+  // 在輸入框貼上截圖、把檔案拖到輸入框：一樣傳檔案。有文字（從 Excel／網頁複製）照常貼進輸入框。
   const onPaste = (e: ClipboardEvent<HTMLInputElement>) => {
-    const files = filesFrom(e.clipboardData);
+    const files = pastedFiles(e.clipboardData);
     if (files.length === 0) return;
     e.preventDefault();
     sendFiles(files);
@@ -158,6 +160,20 @@ export function CommandInput({
         >
           {status}
         </span>
+      )}
+      {upload?.pending && (
+        // 傳的時候跳出了對話框，路徑先沒貼：處理完再按（對話框還在就停用）。
+        <button
+          type="button"
+          className="sm"
+          disabled={!connected || block !== null}
+          data-testid={`upload-paste-${session.id}`}
+          onClick={() =>
+            pastePending(session.id, (pasted) => backend.pasteToSession(session.id, pasted))
+          }
+        >
+          {t('canvas.upload.pastePending')}
+        </button>
       )}
       {block && (
         <p id={hintId} className="cmd-hint">

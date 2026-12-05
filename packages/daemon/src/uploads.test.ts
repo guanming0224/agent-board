@@ -1,4 +1,5 @@
 import {
+  linkSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -85,6 +86,18 @@ describe('UploadStore', () => {
     ]);
   });
 
+  it('兩邊同時傳同名檔案：不互相覆蓋，各自拿到自己的路徑', async () => {
+    const [a, b] = await Promise.all([
+      store.write(chunk({ uploadId: 'upload-same-a', data: Buffer.from('A').toString('base64') })),
+      store.write(chunk({ uploadId: 'upload-same-b', data: Buffer.from('B').toString('base64') })),
+    ]);
+    expect(a.path).not.toBe(b.path);
+    expect(new Set([readFileSync(a.path!, 'utf8'), readFileSync(b.path!, 'utf8')])).toEqual(
+      new Set(['A', 'B']),
+    );
+    expect(readdirSync(join(root, SESSION)).sort()).toEqual(['report-2.pdf', 'report.pdf']);
+  });
+
   it('超過大小上限：拒絕', async () => {
     const big = await store.write(chunk({ offset: UPLOAD_MAX_BYTES - 1, last: true }));
     expect(big.error).toMatch(/larger/);
@@ -128,6 +141,26 @@ describe('UploadStore', () => {
       const link = join(root, SESSION, 'link.txt');
       symlinkSync(outside, link);
       expect(store.isUploadedFile(SESSION, link)).toBe(false);
+    });
+  });
+
+  describe.skipIf(process.platform === 'win32')('資料夾被換成捷徑', () => {
+    it('session 資料夾是指到別處的捷徑：不放行讀取、也不寫進去', async () => {
+      const elsewhere = mkdtempSync(join(tmpdir(), 'ab-elsewhere-'));
+      writeFileSync(join(elsewhere, 'id_rsa'), 'secret');
+      await mkdir(root, { recursive: true });
+      symlinkSync(elsewhere, join(root, SESSION));
+      expect(store.isUploadedFile(SESSION, join(elsewhere, 'id_rsa'))).toBe(false);
+      expect(store.isUploadedFile(SESSION, join(root, SESSION, 'id_rsa'))).toBe(false);
+      const result = await store.write(chunk());
+      expect(result.error).toMatch(/real directory/);
+      expect(readdirSync(elsewhere)).toEqual(['id_rsa']);
+    });
+
+    it('上傳檔另外有 hard link（別的名稱連到同一個檔）：不放行', async () => {
+      const { path } = await store.write(chunk());
+      linkSync(path!, join(root, '..', 'other-name.pdf'));
+      expect(store.isUploadedFile(SESSION, path)).toBe(false);
     });
   });
 

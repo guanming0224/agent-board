@@ -5,6 +5,7 @@ import {
   UPLOAD_CHUNK_BYTES,
   UPLOAD_MAX_BYTES,
   UPLOAD_NAME_HEADER,
+  type UploadWrite,
 } from '@agent-board/protocol';
 import { runtime, spec, startHub, until, type Peer, type TestHub } from './helpers';
 
@@ -70,7 +71,7 @@ function acceptChunks(daemon: Peer, path = '/data/uploads/s/報告 1.pdf') {
     [];
   const seen = new Set<string>();
   const timer = setInterval(() => {
-    for (const msg of daemon.of('upload.write')) {
+    for (const msg of daemon.of('upload.write') as UploadWrite[]) {
       if (seen.has(msg.requestId)) continue;
       seen.add(msg.requestId);
       chunks.push({
@@ -137,6 +138,26 @@ describe('POST /api/sessions/:id/uploads', () => {
     expect(auditRows('session.upload_failed')[0]?.detail).toMatchObject({ error: 'disk full' });
   });
 
+  it('daemon 沒回（逾時）：504，一樣記 upload_failed', async () => {
+    hub = await startHub({ timing: { uploadChunkTimeoutMs: 50 } });
+    const cookie = await hub.setupOwner();
+    const { daemon, machineId } = await hub.onlineDaemon(cookie, { features: FEATURES });
+    const res = await hub.api('POST', '/api/sessions', {
+      cookie,
+      body: { ...spec({ name: 'U2' }), machineId },
+    });
+    const create = await daemon.next('session.create');
+    daemon.send({
+      type: 'session.created',
+      requestId: create.requestId,
+      session: runtime(res.body.id),
+    });
+    await until(() => hub.running.store.getSession(res.body.id)?.status === 'running', 'running');
+    const slow = await upload(res.body.id, new Uint8Array(3), { cookie });
+    expect(slow.status).toBe(504);
+    expect(auditRows('session.upload_failed')[0]?.detail).toMatchObject({ size: 3 });
+  });
+
   it('member 也能傳（同打字）；沒登入 401；別的來源 403', async () => {
     const { cookie, daemon, id } = await setup();
     const fake = acceptChunks(daemon);
@@ -151,15 +172,19 @@ describe('POST /api/sessions/:id/uploads', () => {
   });
 
   it('不是 octet-stream：415；超過上限：413；不存在的 session：404', async () => {
-    const { cookie, id } = await setup();
+    const { cookie, daemon, id } = await setup();
     const json = await fetch(`${hub.url}/api/sessions/${id}/uploads`, {
       method: 'POST',
       headers: { cookie, 'content-type': 'text/plain' },
       body: 'hello',
     });
     expect(json.status).toBe(415);
-    const big = await upload(id, new Uint8Array(UPLOAD_MAX_BYTES + 1), { cookie });
+    // 超過上限時 hub 可能不讀完就關連線，fetch 端看到的是 413 或連線被關（兩種都算擋下）。
+    const big = await upload(id, new Uint8Array(UPLOAD_MAX_BYTES + 1), { cookie }).catch(() => ({
+      status: 413,
+    }));
     expect(big.status).toBe(413);
+    expect(daemon.of('upload.write')).toHaveLength(0);
     expect((await upload('nope', new Uint8Array(1), { cookie })).status).toBe(404);
   });
 

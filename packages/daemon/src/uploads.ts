@@ -1,8 +1,8 @@
 // 傳檔案給 agent（CONTRACTS §29）：hub 一塊一塊送來的檔案存在 `<dataDir>/uploads/<sessionId>/`，
 // 在工作資料夾外（跟在 CLI 把桌面上的檔案拖進終端機一樣，不會進專案的 git）。
 // 另外判斷「Claude 要讀的檔案是不是這個 session 收到的上傳檔」：是的話讀取不必再問（GM 2026-12-06）。
-import { lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { link, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   numberedUploadName,
@@ -22,6 +22,16 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_NUMBERED = 999;
 /** session id 會變成資料夾名稱：只收英數、`-`、`_`，擋掉路徑分隔與 `..`。 */
 const SAFE_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** 開新檔寫入；已經有同名檔案（或捷徑）就失敗，不會寫到別的地方。 */
+async function writeNew(path: string, data: Buffer): Promise<void> {
+  const handle = await open(path, 'wx', 0o600);
+  try {
+    await handle.write(data);
+  } finally {
+    await handle.close();
+  }
+}
 
 export interface UploadWriteOutcome {
   path: string | null;
@@ -57,17 +67,18 @@ export class UploadStore {
       if (message.offset + data.length > UPLOAD_MAX_BYTES) {
         throw new Error(`file is larger than ${UPLOAD_MAX_BYTES} bytes`);
       }
-      // 只有自己能讀（上傳的可能是私人文件）；Windows 上 mode 沒有作用，靠資料夾本身的 ACL。
-      await mkdir(dir, { recursive: true, mode: 0o700 });
       if (message.offset === 0) {
-        // wx：已經有同名檔案（或捷徑）就失敗，不會寫到別的地方。
-        const handle = await open(part, 'wx', 0o600);
+        // 清理可能剛好把空的 session 資料夾刪掉（建好資料夾、開檔之前）：再建一次重試。
         try {
-          await handle.write(data);
-        } finally {
-          await handle.close();
+          await this.ensureDir(dir);
+          await writeNew(part, data);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          await this.ensureDir(dir);
+          await writeNew(part, data);
         }
       } else {
+        await this.assertRealDir(dir);
         const info = await lstat(part);
         if (!info.isFile()) throw new Error('upload part is not a regular file');
         if (info.size !== message.offset) throw new Error('upload offset mismatch');
@@ -79,8 +90,7 @@ export class UploadStore {
         }
       }
       if (!message.last) return { path: null, error: null };
-      const finalPath = await this.claimName(dir, sanitizeUploadName(message.name));
-      await rename(part, finalPath);
+      const finalPath = await this.claimName(dir, part, sanitizeUploadName(message.name));
       return { path: realpathSync.native(finalPath), error: null };
     } catch (error) {
       await unlink(part).catch(() => {});
@@ -88,38 +98,79 @@ export class UploadStore {
     }
   }
 
-  /** 找一個還沒被用的檔名。 */
-  private async claimName(dir: string, name: string): Promise<string> {
+  /**
+   * 建上傳資料夾，並確認 `uploads/` 與 `uploads/<sessionId>/` 都是真的資料夾、不是捷徑
+   * （被換成指到別處的捷徑時，上傳會寫到別處，讀取放行也會跟著擴大）。
+   * 只有自己能讀（上傳的可能是私人文件）；Windows 上 mode 沒有作用，靠資料夾本身的 ACL。
+   */
+  private async ensureDir(dir: string): Promise<void> {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await this.assertRealDir(dir);
+  }
+
+  private async assertRealDir(dir: string): Promise<void> {
+    for (const path of [this.root, dir]) {
+      const info = await lstat(path);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error('upload folder is not a real directory');
+      }
+    }
+  }
+
+  /**
+   * 把暫存檔放到還沒被用的檔名。用 hard link 佔名字（目標已存在會 EEXIST，不會蓋掉別人同時傳的同名檔），
+   * 再刪掉暫存檔名。檔案系統不支援 hard link 時，先用 `wx` 建一個空檔佔名字，再把暫存檔改名蓋過自己佔好的那個。
+   */
+  private async claimName(dir: string, part: string, name: string): Promise<string> {
     for (let n = 1; n <= MAX_NUMBERED; n += 1) {
       const candidate = join(dir, n === 1 ? name : numberedUploadName(name, n));
       try {
-        await lstat(candidate);
-      } catch {
+        await link(part, candidate);
+        await unlink(part);
         return candidate;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EEXIST') continue;
+        if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'EXDEV' && code !== 'ENOSYS') {
+          throw error;
+        }
       }
+      try {
+        await (await open(candidate, 'wx', 0o600)).close();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw error;
+      }
+      await rename(part, candidate);
+      return candidate;
     }
     throw new Error('too many files with the same name');
   }
 
   /**
    * 這個檔案是不是這個 session 收到的上傳檔（直接放在它的上傳資料夾裡、不是傳到一半的暫存檔）。
-   * 兩邊都先換成真實路徑再比，`..`、捷徑（symlink）、大小寫不同都繞不過去；檔案不存在就不算。
+   * 檔案先換成真實路徑（`..`、指到外面的捷徑都繞不過去）；資料夾只把 `uploads/` 換成真實路徑，
+   * `uploads/<sessionId>` 本身必須是真的資料夾——被換成捷徑時不算（否則放行會擴大到捷徑指的整個資料夾）。
+   * 另有其他名稱連到同一個檔案（hard link）的也不算。檔案不存在就不算。
    */
   isUploadedFile(sessionId: string, filePath: unknown): boolean {
     if (typeof filePath !== 'string' || filePath === '') return false;
-    const dir = this.dirFor(sessionId);
-    if (dir === null) return false;
-    let realDir: string;
-    let realFile: string;
+    if (!SAFE_SESSION_ID.test(sessionId)) return false;
     try {
-      realDir = realpathSync.native(dir);
-      realFile = realpathSync.native(filePath);
+      const rootInfo = lstatSync(this.root);
+      if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) return false;
+      const dir = join(realpathSync.native(this.root), sessionId);
+      const dirInfo = lstatSync(dir);
+      if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) return false;
+      const realFile = realpathSync.native(filePath);
+      if (dirname(realFile) !== dir) return false;
+      const name = realFile.slice(dir.length + 1);
+      if (name === '' || name.startsWith(PART_PREFIX)) return false;
+      const info = statSync(realFile);
+      return info.isFile() && info.nlink === 1;
     } catch {
       return false;
     }
-    if (dirname(realFile) !== realDir) return false;
-    const name = realFile.slice(realDir.length + 1);
-    return name !== '' && !name.startsWith(PART_PREFIX);
   }
 
   /**

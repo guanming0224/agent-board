@@ -58,13 +58,21 @@ export const UploadWriteResult = z.object({
 });
 export type UploadWriteResult = z.infer<typeof UploadWriteResult>;
 
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+/** Windows 看第一個 `.` 之前（`con.tar.gz` 也不行），含上標數字的 COM¹ 等。 */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+/**
+ * 檔名的位元組上限（UTF-8）。ext4、APFS 等是 255 bytes；留空間給同名時加的 `-999`。
+ * 中文一個字 3 bytes，只算字數的話 120 個中文字＋副檔名就超過。
+ */
+const NAME_MAX_BYTES = 240;
+
+const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
 /**
  * 把使用者給的檔名變成可以安全放在單一資料夾裡、在 shell 單引號裡也不出事的名稱：
  * 拿掉路徑（只留最後一段）、控制字元、Windows 不允許的字元、引號與 shell 特殊字元；開頭不能是 `.`
  * （不產生隱藏檔、不會是 `.`／`..`）；結尾不能是空白或 `.`（Windows）；Windows 保留名稱加底線。
- * 中文等非 ASCII 字元保留。太長時保留副檔名、截掉主檔名。清完是空的就叫 `file`。
+ * 中文等非 ASCII 字元保留。太長時（字數或 UTF-8 位元組）保留副檔名、截掉主檔名。清完是空的就叫 `file`。
  */
 export function sanitizeUploadName(raw: string): string {
   const base = raw.split(/[\\/]/).pop() ?? '';
@@ -77,6 +85,7 @@ export function sanitizeUploadName(raw: string): string {
     .replace(/^[.\s]+/, '')
     .replace(/[.\s]+$/, '');
   if (!name) name = 'file';
+  if (WINDOWS_RESERVED.test(name.split('.')[0]!.trim())) name = `_${name}`;
   const dot = name.lastIndexOf('.');
   let stem = dot > 0 ? name.slice(0, dot) : name;
   let ext = dot > 0 ? name.slice(dot) : '';
@@ -84,9 +93,10 @@ export function sanitizeUploadName(raw: string): string {
     stem = name;
     ext = '';
   }
-  if (WINDOWS_RESERVED.test(stem)) stem = `_${stem}`;
-  const chars = [...stem];
-  if (chars.length > UPLOAD_NAME_MAX) stem = chars.slice(0, UPLOAD_NAME_MAX).join('').trimEnd();
+  let chars = [...stem];
+  if (chars.length > UPLOAD_NAME_MAX) chars = chars.slice(0, UPLOAD_NAME_MAX);
+  while (chars.length > 1 && utf8Length(chars.join('') + ext) > NAME_MAX_BYTES) chars.pop();
+  stem = chars.join('').trimEnd() || 'file';
   return `${stem}${ext}`;
 }
 

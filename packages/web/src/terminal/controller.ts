@@ -6,7 +6,8 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { TerminalMaskGate, useMaskMode } from '../security';
 import type { TerminalStream } from '../shared/terminal-contract';
-import { filesFrom, hasFiles } from '../shared/upload';
+import { bracketedPaste } from '../shared/paste';
+import { filesFrom, hasFiles, pastedFiles } from '../shared/upload';
 import { TerminalFeed, type TerminalSizeMessage, type TerminalSnapshotMessage } from './feed';
 import { ImeInputGuard, classifyKey, isOpenableLink } from './input';
 import { ResizeGate, SizeOwnership, debounce, followScale, type SizeOwner } from './resize';
@@ -177,7 +178,13 @@ export class TerminalController implements WebglClient {
    */
   pasteText(text: string): void {
     if (this.disposed || !text) return;
-    this.term.paste(text);
+    // 不走 term.paste()：那條會經過 onData 的輸入法檢查，使用者正在選字時整段會被丟掉。
+    this.claimSize();
+    this.sendInput(this.term.modes.bracketedPasteMode ? bracketedPaste(text) : text);
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed;
   }
 
   /** 改捲動保留行數。變多時重拿快照，已經被截掉的歷史才補得回來（例如小卡展開）。 */
@@ -300,7 +307,8 @@ export class TerminalController implements WebglClient {
     this.container.addEventListener(
       'paste',
       (event) => {
-        const files = filesFrom(event.clipboardData);
+        // 剪貼簿同時有文字（從 Excel／網頁複製）照常當文字貼，只有截圖或檔案才傳。
+        const files = pastedFiles(event.clipboardData);
         if (files.length === 0) return;
         event.preventDefault();
         event.stopPropagation();

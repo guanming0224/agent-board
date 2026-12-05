@@ -44,8 +44,8 @@ export function TerminalView({
         // 拖進來或貼上的檔案：傳到 agent 那台機器，再把路徑貼進這個終端機（§29）。
         onFiles: (files) =>
           void uploadAndPaste(backendRef.current, sessionId, files, (text) => {
-            // 傳的時候換頁了（這個終端機已拆掉）：照樣貼進 session，不讓路徑不見。
-            if (controllerRef.current) controllerRef.current.pasteText(text);
+            // 傳的時候換頁了（這個終端機已拆掉）：照樣貼進這個 session，不讓路徑不見、也不會貼到別的終端機。
+            if (!controller.isDisposed) controller.pasteText(text);
             else backendRef.current.pasteToSession(sessionId, text);
           }),
       },

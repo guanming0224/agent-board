@@ -39,7 +39,7 @@ import type {
   TeamChange,
 } from './backend';
 import type { TerminalServerMessage, TerminalStream } from './terminal-contract';
-import { bracketedPaste } from './upload';
+import { bracketedPaste } from './paste';
 
 /** LoginPage 依這三個欄位決定訊息。 */
 export class ApiRequestError extends Error {

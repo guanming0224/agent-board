@@ -148,6 +148,9 @@ registerMessages('zh-TW', {
   'canvas.upload.tooLarge': '{name} 超過 {max}MB，沒傳',
   'canvas.upload.tooMany': '一次最多 {max} 個檔案',
   'canvas.upload.blocked': '對話框在等你決定，先處理再傳檔案',
+  'canvas.upload.stillBusy': '上一批還在傳，傳完再放新的檔案',
+  'canvas.upload.held': '已傳好 {n} 個檔案，但對話框在等你決定，路徑先不貼；處理完按「貼上路徑」',
+  'canvas.upload.pastePending': '貼上路徑',
   'canvas.size.other':
     '這個終端機的尺寸由另一個畫面決定，這裡縮放顯示。在終端機裡點一下或打字，就改用這個畫面的大小。',
   'canvas.menu.aria': '{name} 的更多動作',
@@ -350,6 +353,11 @@ registerMessages('en', {
   'canvas.upload.tooLarge': '{name} is larger than {max} MB and was not sent',
   'canvas.upload.tooMany': 'Up to {max} files at a time',
   'canvas.upload.blocked': 'A dialog is waiting for you. Decide it first, then send files.',
+  'canvas.upload.stillBusy':
+    'The previous files are still uploading. Drop new ones when they finish.',
+  'canvas.upload.held':
+    '{n} files uploaded, but a dialog is waiting, so the paths were not pasted. Decide it, then press "Paste paths".',
+  'canvas.upload.pastePending': 'Paste paths',
   'canvas.size.other':
     "Another screen sets this terminal's size, so it is scaled to fit here. Click or type in the terminal to use this screen's size.",
   'canvas.menu.aria': 'More actions for {name}',

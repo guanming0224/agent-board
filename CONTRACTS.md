@@ -1574,7 +1574,8 @@ GM 需求：在面板上把文件、圖片、資料丟給 agent 看，操作要�
 ### 29.2 存放（GM 選 A：工作資料夾外）
 
 - `<daemon dataDir>/uploads/<sessionId>/<清理後的檔名>`（`packages/daemon/src/uploads.ts`）。不在專案裡、不會進 git。資料夾 0700、檔案 0600（Windows 靠資料夾 ACL）。
-- 檔名：`protocol/src/upload.ts` 的 `sanitizeUploadName`——只留最後一段、拿掉控制字元／Windows 不允許的字元／引號／`$`、`` ` ``，開頭不能是 `.`、結尾不能是空白或 `.`，Windows 保留名加 `_`，主檔名最多 120 字（保留副檔名），中文保留。同名加 `-2`、`-3`（最多 999）。
+- 檔名：`protocol/src/upload.ts` 的 `sanitizeUploadName`——只留最後一段、拿掉控制字元／Windows 不允許的字元／引號／`$`、`` ` ``，開頭不能是 `.`、結尾不能是空白或 `.`，Windows 保留名加 `_`，主檔名最多 120 字、整個檔名最多 240 bytes（UTF-8，中文一字 3 bytes；ext4／APFS 上限 255，留空間給 `-999`），保留副檔名，中文保留。Windows 保留名看第一個 `.` 之前（`con.tar.gz` 也算），含 `COM¹` 等。同名加 `-2`、`-3`（最多 999）：用 hard link 佔名字（目標已存在 EEXIST，不會蓋掉另一台裝置同時傳的同名檔），不支援 hard link 的檔案系統先 `wx` 建空檔佔位再改名。
+- `uploads/` 與 `uploads/<sessionId>/` 必須是真的資料夾（lstat 不是捷徑），否則拒寫；清理剛好刪掉空資料夾時重建一次再寫。
 - 上限：單檔 `UPLOAD_MAX_BYTES`（50MB），一次最多 `UPLOAD_MAX_FILES`（10）個（網頁擋）。
 - 保留 `UPLOAD_RETENTION_DAYS`（30）天：daemon 啟動時與每 6 小時清過期檔、放超過 1 天的暫存檔、空資料夾、捷徑（`UploadStore.sweep`）。
 
@@ -1583,20 +1584,22 @@ GM 需求：在面板上把文件、圖片、資料丟給 agent 看，操作要�
 - 網頁 → hub：`POST /api/sessions/:id/uploads`（`UPLOAD_PATH`），body 是檔案本身 `application/octet-stream`，檔名在 `x-upload-name`（encodeURIComponent）。不走 JSON 路由表（那邊 body 上限 1MB）；這條在自己的 Fastify scope 裡收到 50MB。權限：登入就能用（跟打字一樣，member 也可以），同源檢查同其他 REST。回 `UploadResult { path, name, size }`。錯誤：401／403 bad_origin／404／409 `session_ended`、`machine_offline`、`daemon_too_old`／413（超過上限）／415（不是 octet-stream）／502 `upload_failed`／504。
 - hub → daemon：`upload.write { requestId, sessionId, uploadId, name, offset, data(base64), last }`，每塊 1MiB（`UPLOAD_CHUNK_BYTES`），一塊一塊等 `upload.writeResult { requestId, path|null, error|null }`（`askDaemon`，每塊 30 秒）。daemon 第一塊用 `wx` 開 `.part-<uploadId>`，之後 offset 必須等於暫存檔大小，最後一塊改正式檔名、回真實絕對路徑；任何失敗刪暫存檔，不續傳。只收這台**正在跑**的 session。
 - 相容：daemon hello `features` 有 `session.upload`（`DAEMON_FEATURES.upload`）才送；舊 daemon → 409 `daemon_too_old`。舊 hub 沒有這條路由 → 網頁顯示 404 錯誤。
-- audit：`session.upload`（`{ name, size, path }`）、`session.upload_failed`（`{ name, size, error }`）。不記內容。
+- audit：`session.upload`（`{ name, size, path }`）、`session.upload_failed`（`{ name, size, error }`，含 daemon 回錯、逾時、斷線）。不記內容。逾時的那一塊 daemon 可能其實寫好了：機器上可能多一個沒有 `session.upload` 紀錄的檔（30 天後清），或留下暫存檔（1 天後清）；hub 不送取消訊息。
+- hub 把整個檔案讀進記憶體再分塊（`parseAs: 'buffer'`，最多 50MB）；登入的使用者同時傳很多大檔會吃 hub 記憶體（未設同時上傳數上限，之後可改串流）。
 
 ### 29.4 讀取不再詢問（GM 2026-12-06）
 
 - daemon 收到 Claude 的 `PermissionRequest`：工具是 `Read`、`tool_input.file_path` 換成真實路徑後**直接放在這個 session 自己的上傳資料夾裡**（不是暫存檔）→ 回 `decision: { behavior: 'allow' }`，不送 approval、不經過 `session.onHook`（卡片不會閃「等你允許」）。實測 Claude Code 2.1.337 會顯示「Allowed by PermissionRequest hook」並直接讀。
-- 只有 Read：Edit／Write／Bash（例如用 python 讀 xlsx）照原本的審批流程。別的 session 的上傳檔、上傳資料夾外的路徑、`..` 繞路、指到外面的捷徑都不算（兩邊都先 realpath）。Codex session 不套用（Codex 的審批格式不同，第一版不做）。
+- 只有 Read：Edit／Write／Bash（例如用 python 讀 xlsx）照原本的審批流程。別的 session 的上傳檔、上傳資料夾外的路徑、`..` 繞路、指到外面的捷徑都不算（檔案先 realpath；資料夾只對 `uploads/` 做 realpath，`uploads/<sessionId>` 本身被換成捷徑時一律不算，否則放行會擴大到捷徑指的整個資料夾）。另有其他名稱連到同一個檔（`nlink > 1`，hard link）也不算。Codex session 不套用（Codex 的審批格式不同，第一版不做）。
 - 使用者自己的 `permissions.deny`（例如 `Read(**/.env)`、`Read(**/credentials*)`）比 hook 先生效：檔名命中就讀不到（照設計）。
 - 若使用者設定本來就允許 Read（例如全域 `permissions.allow` 有 `Read`），根本不會有 PermissionRequest，行為一樣。
 
 ### 29.5 網頁
 
-- `shared/upload.ts`：`uploadAndPaste`（一個一個傳、全部傳完把成功的路徑一次貼上；同一個 session 上一批沒傳完不接新的）、`filesFrom`（files 或 items 裡的檔案，截圖貼上用）、`useUploadNotes`（每個 session 最新一則結果，指令框旁顯示 6 秒；失敗紅字）。
-- 貼上：有 xterm 用 `TerminalController.pasteText`（xterm `paste()`，自己看 bracketed paste 模式）；沒有 xterm（指令框、終端機已拆掉）用 `backend.pasteToSession`（`\x1b[200~…\x1b[201~`）。貼的內容是 `uploadPasteText`：安全字元的路徑原樣、其他用單引號，最後一個空白，不送 Enter。
-- 終端機外框在拖曳檔案經過時加 `data-file-over`（虛線外框）；檔案沒放準時 `main.tsx` 擋掉瀏覽器「整頁打開檔案」的預設行為。
+- `shared/upload.ts`：`uploadAndPaste`（一個一個傳、全部傳完把成功的路徑一次貼上；同一個 session 上一批沒傳完不接新的、顯示「上一批還在傳」）、`filesFrom`（拖放的檔案，含 items 裡的）、`pastedFiles`（貼上時：剪貼簿**有文字**——例如從 Excel、Word、網頁複製，Chrome 會另附一張預覽圖——照常當文字貼；只有沒文字（截圖）或文字剛好全是檔名（從 Finder 複製檔案）才傳）、`useUploadNotes`（每個 session 最新一則結果，指令框旁顯示 6 秒；失敗紅字）。
+- **貼之前再看一次對話框**：大檔要傳一陣子，這段時間可能跳出權限選單。傳完時 `dialogBlock` 有東西就不貼，訊息改成「路徑先不貼」並保留路徑（不自動消失），指令框旁出現「貼上路徑」鈕；對話框結束後使用者按了才貼（`pastePending`，按的時候對話框還在也不貼）。
+- 貼上：有 xterm 用 `TerminalController.pasteText`（看 `term.modes.bracketedPasteMode` 決定要不要包，直接走 `sendInput`；不走 `term.paste()`，那條會經過輸入法檢查，使用者正在選字時整段會被丟掉）；沒有 xterm（指令框、終端機已拆掉）用 `backend.pasteToSession`（一律包 `\x1b[200~…\x1b[201~`；Claude Code、Codex 都會開 bracketed paste，但 agent 已結束、留在不支援的 shell 時會看到跳脫字元——已結束的 session hub 本來就擋）。貼的內容是 `uploadPasteText`：安全字元的路徑原樣、其他用單引號，最後一個空白，不送 Enter。
+- 終端機外框在拖曳檔案經過時加 `data-file-over`（虛線外框）；檔案沒放準時 `main.tsx` 擋掉瀏覽器「整頁打開檔案」的預設行為（window 層對所有帶檔案的 drop 都 preventDefault：以後若有別的 `<input type=file>` 要接拖放，要自己處理 drop）。
 - 指令框對話框在等決定時（`dialogBlock`）不傳（路徑會被當成選項）。
 
 ### 29.6 no-llm

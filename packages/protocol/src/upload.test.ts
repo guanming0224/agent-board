@@ -24,14 +24,24 @@ describe('sanitizeUploadName', () => {
     ['trailing dot. . .', 'trailing dot'],
     ['CON.txt', '_CON.txt'],
     ['lpt1', '_lpt1'],
+    ['con.tar.gz', '_con.tar.gz'],
+    ['COM¹.txt', '_COM¹.txt'],
+    ['console.log', 'console.log'],
   ])('%j → %j', (raw, expected) => {
     expect(sanitizeUploadName(raw)).toBe(expected);
   });
 
-  it('太長：保留副檔名，主檔名截到上限', () => {
+  it('太長：保留副檔名，主檔名截到字數上限', () => {
+    const name = sanitizeUploadName(`${'a'.repeat(500)}.pdf`);
+    expect(name).toBe(`${'a'.repeat(UPLOAD_NAME_MAX)}.pdf`);
+  });
+
+  it('中文長檔名：照 UTF-8 位元組截（ext4 檔名上限 255 bytes，留空間給 -999）', () => {
     const name = sanitizeUploadName(`${'長'.repeat(500)}.pdf`);
     expect(name.endsWith('.pdf')).toBe(true);
-    expect([...name].length).toBe(UPLOAD_NAME_MAX + 4);
+    const bytes = new TextEncoder().encode(name).length;
+    expect(bytes).toBeLessThanOrEqual(240);
+    expect(bytes).toBeGreaterThan(230);
   });
 
   it('看起來像副檔名但太長：整個當主檔名', () => {

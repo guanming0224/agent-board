@@ -3483,36 +3483,44 @@ export class Hub {
     const name = rawName.trim() || 'file';
     const uploadId = randomUUID();
     let path: string | null = null;
-    for (let offset = 0; ; offset += UPLOAD_CHUNK_BYTES) {
-      const last = offset + UPLOAD_CHUNK_BYTES >= data.length;
-      const reply = await this.askDaemon(
-        session.machineId,
-        'upload.writeResult',
-        this.timing.uploadChunkTimeoutMs,
-        (requestId) => ({
-          type: 'upload.write',
-          requestId,
-          sessionId,
-          uploadId,
+    try {
+      for (let offset = 0; ; offset += UPLOAD_CHUNK_BYTES) {
+        const last = offset + UPLOAD_CHUNK_BYTES >= data.length;
+        const reply = await this.askDaemon(
+          session.machineId,
+          'upload.writeResult',
+          this.timing.uploadChunkTimeoutMs,
+          (requestId) => ({
+            type: 'upload.write',
+            requestId,
+            sessionId,
+            uploadId,
+            name,
+            offset,
+            data: data.subarray(offset, offset + UPLOAD_CHUNK_BYTES).toString('base64'),
+            last,
+          }),
+        );
+        if (reply.error !== null) throw new HttpError(502, 'upload_failed', reply.error);
+        if (last) {
+          path = reply.path;
+          break;
+        }
+      }
+    } catch (error) {
+      // 逾時、斷線、daemon 回錯都記下來。逾時的那一塊 daemon 可能其實寫好了（機器上多一個檔、或暫存檔
+      // 留到 daemon 清掉），記錄才查得到。
+      this.audit(
+        userId,
+        sessionId,
+        'session.upload_failed',
+        JSON.stringify({
           name,
-          offset,
-          data: data.subarray(offset, offset + UPLOAD_CHUNK_BYTES).toString('base64'),
-          last,
+          size: data.length,
+          error: error instanceof Error ? error.message : String(error),
         }),
       );
-      if (reply.error !== null) {
-        this.audit(
-          userId,
-          sessionId,
-          'session.upload_failed',
-          JSON.stringify({ name, size: data.length, error: reply.error }),
-        );
-        throw new HttpError(502, 'upload_failed', reply.error);
-      }
-      if (last) {
-        path = reply.path;
-        break;
-      }
+      throw error;
     }
     if (path === null) throw new HttpError(502, 'upload_failed', 'Daemon returned no path');
     const saved = path.split(/[\\/]/).pop() || name;
