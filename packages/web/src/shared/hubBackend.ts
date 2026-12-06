@@ -5,6 +5,7 @@ import {
   SEARCH_DEEP_DEADLINE_MS,
   SEARCH_DEEP_GRACE_MS,
   TeamModeInfo,
+  IDLE_DAYS_DEFAULT,
   UPLOAD_NAME_HEADER,
   UPLOAD_PATH,
   WS_PATHS,
@@ -737,6 +738,16 @@ export function createHubBackend() {
           throw error;
         },
       ),
+    // 舊 hub 沒有 /api/idle（404）：用預設天數。其他錯誤照常丟出（呼叫端也是用預設）。
+    getIdleDays: () =>
+      call('idleGet').then(
+        (info) => info.days,
+        (error: unknown) => {
+          if (error instanceof ApiRequestError && error.status === 404) return IDLE_DAYS_DEFAULT;
+          throw error;
+        },
+      ),
+    summary: (from, to) => call('summaryGet', { query: { from, to } }),
     updateSettings: (patch) => call('settingsUpdate', { body: patch }),
     pushVapidKey: async () => (await call('pushVapidKey')).publicKey,
     async pushSubscribe(subscription) {

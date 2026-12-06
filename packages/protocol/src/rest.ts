@@ -55,7 +55,11 @@ import {
   TeamModeMember,
   TeamModeResult,
   TEAM_SIZE_MAX,
+  IDLE_DAYS_MAX,
+  IDLE_DAYS_MIN,
+  IdleInfo,
 } from './models';
+import { Summary, SummaryQuery } from './summary';
 import { UsageReport } from './usage';
 import { UsageHistoryReport } from './usageHistory';
 import { Review, REVIEW_BOARD_KEEP, REVIEW_REASON_MAX, ReviewTargetInput } from './review';
@@ -133,6 +137,7 @@ export const SettingsPatch = Settings.extend({
   canarySoakHours: z.number().int().min(CANARY_SOAK_HOURS_MIN).max(CANARY_SOAK_HOURS_MAX),
   modelLists: ModelLists,
   teamModeDefault: z.boolean(),
+  idleDays: z.number().int().min(IDLE_DAYS_MIN).max(IDLE_DAYS_MAX),
 }).partial();
 
 /**
@@ -978,6 +983,25 @@ export const routes = {
     path: '/api/model-lists',
     auth: 'user',
     response: ModelLists,
+  }),
+  /** 閒置提醒的天數（CONTRACTS §32）：收件匣要用，一般使用者也讀得到。舊 hub 沒有＝網頁用預設 3。 */
+  idleGet: route({
+    method: 'GET',
+    path: '/api/idle',
+    auth: 'user',
+    response: IdleInfo,
+  }),
+  /**
+   * 每日／每週摘要（CONTRACTS §33）：唯讀，只整理既有的 sessions、session_events、audit_log，依分頁分組。
+   * 時間範圍 [from, to) 最多 SUMMARY_MAX_SPAN_DAYS 天（超過 400 invalid_range），事件與 audit 各最多讀
+   * SUMMARY_ROW_LIMIT 列（超過回 truncated）。回應只有數字與 session／團隊名稱，不含 audit 內容與使用者。
+   */
+  summaryGet: route({
+    method: 'GET',
+    path: '/api/summary',
+    auth: 'user',
+    query: SummaryQuery,
+    response: Summary,
   }),
   /** 團隊模式（CONTRACTS §27）：新增 session 頁讀預設值、人數上限等。舊 hub 沒有＝網頁不顯示開關。 */
   teamModeGet: route({

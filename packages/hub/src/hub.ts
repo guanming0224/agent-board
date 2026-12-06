@@ -97,6 +97,13 @@ import {
   type StaffRequest,
   type StaffActivity,
   STAFF_REQUEST_TTL_MS,
+  buildDailySummary,
+  SUMMARY_AUDIT_ACTIONS,
+  SUMMARY_EVENT_TYPES,
+  SUMMARY_ROW_LIMIT,
+  summarySpanProblem,
+  type Summary,
+  type SummaryQuery,
 } from '@agent-board/protocol';
 import type { z } from 'zod';
 import {
@@ -3229,6 +3236,33 @@ export class Hub {
   }
 
   /** 用量詳情（GET /api/usage）：各機器最新的細項合成一份，Claude session 對應到看板上的東西。 */
+  /**
+   * 每日／每週摘要（CONTRACTS §33）：唯讀，只整理既有資料，不呼叫任何模型、不寫任何東西。
+   * 時間比對用 ISO 字串（hub 寫入的時間都是 UTC `Z`），所以查詢前把 from／to 換成同一種格式。
+   */
+  summary(query: SummaryQuery): Summary {
+    const problem = summarySpanProblem(query);
+    if (problem) throw new HttpError(400, 'invalid_range', problem);
+    const from = new Date(query.from).toISOString();
+    const to = new Date(query.to).toISOString();
+    const events = this.store.summaryEvents(SUMMARY_EVENT_TYPES, from, to, SUMMARY_ROW_LIMIT + 1);
+    const audit = this.store.summaryAudit(SUMMARY_AUDIT_ACTIONS, from, to, SUMMARY_ROW_LIMIT + 1);
+    const truncated = events.length > SUMMARY_ROW_LIMIT || audit.length > SUMMARY_ROW_LIMIT;
+    const teams = this.store.listTeams();
+    return buildDailySummary({
+      from,
+      to,
+      now: this.deps.now(),
+      sessions: this.store.listSessions(),
+      teams,
+      members: teams.flatMap((t) => this.store.listTeamMembers(t.id)),
+      zones: this.store.listZones(),
+      events: events.slice(0, SUMMARY_ROW_LIMIT),
+      audit: audit.slice(0, SUMMARY_ROW_LIMIT),
+      truncated,
+    });
+  }
+
   usageReport(): UsageReport {
     const teams = this.store.listTeams();
     return buildUsageReport({

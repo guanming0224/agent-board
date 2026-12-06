@@ -1631,3 +1631,36 @@ GM：展開（全尺寸終端機 `#/terminal/<id>`）後，左邊清單把所有
 - **依團隊分組**：每個團隊一組（標題＝團隊名稱＋數量，`full-group-<teamId>`），團隊照名稱排；不在任何團隊的放最後「單獨 session」（`full-group-solo`）。同時在幾個團隊的算名稱排序第一個（和分頁歸屬同一套）。每組裡等你的排前面（順序和待處理清單相同），其他照原本順序。這個分頁一個 session 都沒有時寫「這個分頁沒有 session。」
 - 順帶修 §29 的版面：對話框在等決定（指令列 `.blocked`、下面一行說明）時，📎 和輸入框保持同一行。
 - 測試：`e2e/workspaces.spec.ts`（team config）一則新的。
+
+## 32. 閒置 session 提醒與一次封存（GM 2026-12-06）
+
+GM：session 一多，做完沒收的混在「等你回覆」裡。收件匣列出閒置的，勾起來一次封存。**不新增後端寫入行為、不升 schema、不推播。**
+
+- **閒置**（`web/src/idle/model.ts` `isIdle`）：沒封存、狀態不是 `running`／`starting`／`queued`，而且「最後動靜」距今 ≥ N 天。最後動靜＝`lastOutputAt` 與 `statusSince` 取較晚的（兩個都讀不懂才用 `createdAt`）。`waiting_input`、`done`、`error`、`stuck`、`offline`、`waiting_permission`、`plan_review`、`rate_limited` 都可能算閒置。
+- **N**：`Settings.idleDays`（整數 1–90，預設 3，`IDLE_DAYS_*`）。存在既有 settings 表的 `idleDays` 鍵，不升 schema；舊設定沒有這個鍵＝3。owner 在「設定 → Session 與額度 → 卡住判定」那一區改（`settings-idle-days`），`SettingsPatch` 驗證範圍（超出 400）。一般使用者讀 **`GET /api/idle`**（auth user）→ `{ days }`；舊 hub 沒有這條（404）＝網頁用 3。網頁讀一次記在 `idle/store.ts`，owner 存設定成功時直接更新。
+- **顯示**（`idle/IdleSection.tsx`）：收件匣「等你處理」頁最底下（桌機抽屜 `InboxBoard`、手機 `InboxPage` 都有），標題「閒置 N 天以上（k）」，**預設收起**（`idle-toggle`，`aria-expanded`）。沒有閒置的就整區不出現。跟著收件匣選的分頁範圍（§30 的 `useInScope`，歸屬同 `zoneOfSession`）。每列：勾選框、名稱（遮蔽模式照遮）、所在分頁（兩個以上分頁才顯示）、「閒置 n 天」（無條件捨去）。閒最久的排前面。
+- **不能在這裡封存**：團隊**隊長**（任何團隊裡 role 是 `lead`）照列、勾選框停用、寫「請到團隊工作台處理」；執行中、啟動中、排隊中的本來就不算閒置。「全選」只選得到可以封存的。
+- **封存**：「封存選取的（n）」→ 確認框（`idle-confirm`）列出名單；有還沒結束的寫「會先停止」、按鈕變「停止並封存」（danger）；一律寫「封存可以還原：設定 → 封存 → 還原，對話紀錄都留著；交接規則會被暫停」。確認後**逐一呼叫既有的單筆 API** `PATCH /api/sessions/:id { archived: true }`（和畫布卡片選單同一條路，§9.1 的停止、暫停規則、audit `session.archive` 照舊；hub 沒有批次封存 API，這次也不加）。完成後顯示「已封存 n 個」與「到設定 → 封存還原」連結；有失敗的寫幾個沒成功與第一個原因。不推播。
+- 按鈕：桌面 `.sm`（32），手機 `.touch`／觸控媒體查詢（44）；摺疊鈕與每列在手機至少 44 高。
+- demo：`Nav tweaks`（s-web，失聯）最後輸出 4 天前，是預設 3 天的示範。
+- 測試：`idle/model.test.ts`、`hub/src/test/summary.test.ts`（`/api/idle`、`idleDays` 範圍）、`e2e/flows-idle-summary.spec.ts`。
+
+## 33. 每日／每週摘要（GM 2026-12-06）
+
+GM：想一眼看今天／這週各分頁發生了什麼。**只整理既有資料，不呼叫任何 LLM**（`check:no-llm` 不變，沒有新的對外連線或送字），不寫任何東西、不升 schema。
+
+- **畫面**：次畫面 `#/summary`（`ModalKind` `summary`；桌面置中、手機全螢幕頁 `phone-summary`，同 `#/usage`）。入口：桌面側欄「看每日摘要 →」（`summary-side-open`）、收件匣「動態」頁底部連結（`inbox-summary-link`）、手機收件匣頂部「摘要」（`inbox-summary`，44 高）。
+- **期間**：「今天」＝瀏覽器時區今天 0 點到現在；「近 7 天」＝6 天前 0 點到現在（`summary/model.ts` `summaryWindow`；`to` 多給一分鐘）。每分鐘自動重讀。
+- **內容**（`summary/SummaryPage.tsx`）：最上面「全部分頁」合計；然後每個有動靜的分頁一張卡（照頂部列順序 `position`）：新開、結束、封存的 session 數、等你決定的次數、token（輸入＋輸出）；「團隊完成的任務」列這個分頁的每個團隊（含 0）；「卡住或錯誤」列 session（名稱、錯誤／卡住、次數、最後時間、「現在仍是」）。點名稱：桌面在畫布聚焦、手機開終端機、已封存的開封存頁。全部是 0 的分頁收成一行「沒有動靜的分頁：…」。
+- **規則**（`protocol/src/summary.ts` `buildDailySummary`，hub 與 demo 共用）：
+  - 歸屬：session 跟畫布同一套（是團隊成員跟團隊、同時在幾個團隊取名稱排序第一個，否則自己的 `zoneId`）；團隊看 `team.zoneId`。
+  - 新開／結束：`sessions.created_at`／`ended_at` 落在 [from, to)（含已封存的）。
+  - 封存：audit `session.archive`，同一個 session 只算一次（之後還原的也算）。
+  - 等你決定：`session_events` 的 `approval.requested`（權限、計畫、問題）次數。
+  - 卡住或錯誤：`session_events` 的 `status` 且 `payload.to` 是 `error`／`stuck`，依 session 合併；每個分頁最多 20 個（`SUMMARY_TROUBLE_MAX`），新到舊。`still`＝沒封存且現在還是 error／stuck。
+  - 完成的任務：audit `task.reviewed` 且 `verdict: pass`，或 `task.update` 且 `column: done`；同一個任務只算一次。
+  - session 或團隊已經刪掉的紀錄不算進任何分頁，回應帶 `unattributed` 筆數，畫面註明。
+- **API**：**`GET /api/summary?from=<ISO>&to=<ISO>`**（auth user，唯讀）→ `Summary`。`from < to` 且跨度 ≤ 8 天（`SUMMARY_MAX_SPAN_DAYS`），否則 400 `invalid_range`；缺參數 400。`session_events` 走 `(type, at)` 索引、audit 走 `at` 索引，各最多讀 20,000 列（`SUMMARY_ROW_LIMIT`），超過回 `truncated: true`、畫面註明「數字可能偏少」。回應只有數字與 session／團隊／分頁名稱，不含 audit 內容、使用者、指令。為什麼是 user 不是 owner：session 與團隊名稱一般使用者本來就看得到，這裡只多了計數。
+- **token**：不在 `/api/summary`。網頁用既有的 `GET /api/usage`（UsageReport 每個 session 已帶 `zoneId`）依分頁加總輸入＋輸出（`tokensByZone`），期間用 `periodEnding(今天, 1 或 7)`；日期是各台機器的時區（和用量詳情同一份資料）。對不到分頁的（中控台外開的 claude、「其他」）另列一行。讀不到用量時 token 欄寫「讀不到用量」，其他照常。
+- 測試：`protocol/src/summary.test.ts`、`summary/model.test.ts`、`hub/src/test/summary.test.ts`（分組、去重、權限 401、範圍 400、讀摘要不新增 audit／事件）、`e2e/flows-idle-summary.spec.ts`。
+- **已知限制**：「今天」的 [from, to) 用瀏覽器時區，token 的日期用各機器時區，跨時區時兩邊可能差一天。session_events 有保留期限（retention），超過期限的不算。

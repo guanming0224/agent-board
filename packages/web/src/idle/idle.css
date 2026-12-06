@@ -1,0 +1,64 @@
+/* 收件匣底部的「閒置 N 天以上」（CONTRACTS §32）。外框沿用 .team-activity。 */
+.idle-section .idle-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1h);
+  min-height: var(--ctl-h-sm);
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+}
+.idle-section .idle-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+.idle-section .idle-row + .idle-row {
+  border-top: 1px solid var(--border);
+}
+.idle-section .idle-row label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: var(--ctl-h-sm);
+  padding: var(--space-1) 0;
+  font-size: var(--fs-ctl-sm);
+  cursor: pointer;
+}
+.idle-section .idle-row.is-blocked label {
+  cursor: default;
+}
+.idle-section .idle-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.idle-section .idle-age {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.idle-section .idle-why {
+  margin: 0 0 var(--space-1);
+  padding-left: calc(var(--space-2) + 16px);
+}
+.idle-section .idle-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.idle-section .idle-done {
+  margin: var(--space-1) 0 0;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .idle-section .idle-toggle,
+  .idle-section .idle-row label {
+    min-height: var(--ctl-h-touch);
+  }
+  .idle-section .idle-acts > button {
+    flex: 1 1 auto;
+  }
+}

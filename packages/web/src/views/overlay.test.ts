@@ -45,6 +45,7 @@ describe('網址規則（P2 §1.4）', () => {
     expect(parseHash('#/archive/s1')).toEqual({ kind: 'board', right: 'keep', modal: 'archive' });
     // 用量詳情（GM 2026-11-09）：置中次畫面，疊在右側面板上。
     expect(parseHash('#/usage')).toEqual({ kind: 'board', right: 'keep', modal: 'usage' });
+    expect(parseHash('#/summary')).toEqual({ kind: 'board', right: 'keep', modal: 'summary' });
     // 機器面板（發版與自動更新）：同樣是置中次畫面，疊在右側面板上。
     expect(parseHash('#/machines')).toEqual({ kind: 'board', right: 'keep', modal: 'machines' });
     expect(parseHash(MACHINES_HASH)).toEqual({ kind: 'board', right: 'keep', modal: 'machines' });

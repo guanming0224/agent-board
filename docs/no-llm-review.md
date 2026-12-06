@@ -289,6 +289,12 @@ GM 問「隊長每次都會記得叫隊友嗎？」——原本只有 Claude 自
 - 一建立就成為團隊、照 Preset 開隊員（hub 在建立隊長的同一個請求裡開好隊員，隊員沒有第一個指令、待命、不帶守則）、
   團隊變了或設定變了重新判斷要不要帶守則（`session.teamLead` 只改 daemon 本機清單）都不送字、不呼叫模型。
 
+## 每日摘要與閒置提醒：只讀既有資料（2026-12-06，CONTRACTS §32、§33）
+
+- 摘要（`GET /api/summary`）是 SQLite 查詢＋純函式計數（`protocol/src/summary.ts` `buildDailySummary`），不產生文字摘要、不呼叫任何模型、不寫任何東西；token 數字沿用既有的 `GET /api/usage`。
+- 閒置提醒只讀網頁已有的 session 清單；一次封存是逐一呼叫既有的 `PATCH /api/sessions/:id { archived: true }`，不送任何字進終端機、不推播。
+- 沒有新的 `fetch`／WebSocket／行程／送字位置（`check:no-llm` 的 46 處不變）。
+
 ## 送進 `claude` 的字從哪裡來（全部）
 
 PTY 只有兩個寫入點：`ManagedSession.write`（`packages/daemon/src/session.ts:295`）與

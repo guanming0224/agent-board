@@ -11,6 +11,9 @@ import {
   DEFAULT_ZONE_NAME,
   DEFAULT_DANGER_RULES,
   DEFAULT_STUCK_MINUTES,
+  IDLE_DAYS_DEFAULT,
+  buildDailySummary,
+  summarySpanProblem,
   cleanProgressText,
   emptyProgressCard,
   EMPTY_PROGRESS_FACTS,
@@ -53,6 +56,8 @@ import type {
   PurgeOutcome,
   ResourceSample,
   Session,
+  SummaryAuditRow,
+  SummaryEventRow,
   SessionEvent,
   SessionInspect,
   Settings,
@@ -268,7 +273,10 @@ export function demoSnapshot(): BoardSnapshot {
         machineId: 'm-laptop',
         status: 'offline',
         branch: 'ab/nav',
-        statusSince: minutesAgo(42),
+        // 閒置提醒（§32）的示範：機器失聯 4 天、一直沒有輸出。
+        statusSince: minutesAgo(4 * 24 * 60),
+        lastOutputAt: minutesAgo(4 * 24 * 60 + 30),
+        createdAt: minutesAgo(5 * 24 * 60),
         lastLines: ['Edit  src/nav.tsx', '  + 8 lines', 'Running build'],
       }),
     ],
@@ -581,6 +589,75 @@ function demoSearchEvents(): SessionEvent[] {
   ];
 }
 
+/**
+ * 摘要（§33）的示範歷史：等你決定（目前的 approval＋前幾天的）、卡住與錯誤、已封存的、團隊完成的任務。
+ * 只給摘要用，不放進 sessionEvents／操作紀錄（其他畫面的 demo 維持原狀）。
+ */
+function demoSummaryHistory(
+  sessions: readonly Session[],
+  approvals: readonly Approval[],
+): { events: SummaryEventRow[]; audit: SummaryAuditRow[] } {
+  const DAY = 24 * 60;
+  const events: SummaryEventRow[] = approvals.map((a) => ({
+    sessionId: a.sessionId,
+    type: 'approval.requested',
+    payload: { approvalId: a.id },
+    at: a.createdAt,
+  }));
+  for (const [sessionId, minutes] of [
+    ['s-auth', 3 * 60],
+    ['s-etl', DAY + 120],
+    ['s-auth', 2 * DAY + 60],
+    ['s-tests', 4 * DAY],
+  ] as const) {
+    events.push({ sessionId, type: 'approval.requested', payload: {}, at: minutesAgo(minutes) });
+  }
+  const ml = sessions.find((s) => s.id === 's-ml');
+  if (ml) {
+    events.push({
+      sessionId: 's-ml',
+      type: 'status',
+      payload: { to: 'stuck' },
+      at: ml.statusSince,
+    });
+  }
+  events.push(
+    { sessionId: 's-docs', type: 'status', payload: { to: 'error' }, at: minutesAgo(5 * 60) },
+    {
+      sessionId: 's-old-api',
+      type: 'status',
+      payload: { to: 'error' },
+      at: minutesAgo(2 * DAY + 90),
+    },
+  );
+  const audit: SummaryAuditRow[] = sessions
+    .filter((s) => s.archivedAt !== null)
+    .map((s) => ({ sessionId: s.id, action: 'session.archive', detail: '{}', at: s.archivedAt! }));
+  audit.push(
+    {
+      sessionId: 's-tests',
+      action: 'task.reviewed',
+      detail: JSON.stringify({
+        taskId: 'task-demo-done-1',
+        teamId: 'team-demo-auth',
+        verdict: 'pass',
+      }),
+      at: minutesAgo(2 * 60),
+    },
+    {
+      sessionId: 's-auth',
+      action: 'task.update',
+      detail: JSON.stringify({
+        taskId: 'task-demo-done-2',
+        teamId: 'team-demo-auth',
+        column: 'done',
+      }),
+      at: minutesAgo(3 * DAY),
+    },
+  );
+  return { events, audit };
+}
+
 const csvCell = (value: string | null) => `"${(value ?? '').replaceAll('"', '""')}"`;
 
 const defaultSettings: Settings = {
@@ -603,6 +680,7 @@ const defaultSettings: Settings = {
   canarySoakHours: CANARY_SOAK_HOURS_DEFAULT,
   modelLists: { claude: [...MODEL_LISTS_DEFAULT.claude], codex: [...MODEL_LISTS_DEFAULT.codex] },
   teamModeDefault: false,
+  idleDays: IDLE_DAYS_DEFAULT,
 };
 
 /** 測試可以改掉 demoReply，模擬隊長回了無法解析的內容。 */
@@ -1833,6 +1911,25 @@ export function createFakeBackend(): BoardBackend & FakeBackendControls {
     readReviews: (ids) => fakeReviews.read(ids),
     getSettings: async () => settings,
     getModelLists: async () => settings.modelLists,
+    getIdleDays: async () => settings.idleDays,
+    // 摘要（§33）：和 hub 同一個純函式；資料是 demo 的 session、假後端記下的事件與 audit，再加幾筆示範用的歷史。
+    summary: async (from, to) => {
+      const problem = summarySpanProblem({ from, to });
+      if (problem) throw apiError(400, 'invalid_range', problem);
+      const demo = demoSummaryHistory(state.sessions, state.approvals);
+      return buildDailySummary({
+        from,
+        to,
+        now: new Date(),
+        sessions: state.sessions,
+        teams,
+        members,
+        zones,
+        events: [...demo.events, ...events],
+        audit: [...demo.audit, ...audit],
+        truncated: false,
+      });
+    },
     getTeamModeInfo: async () => ({
       defaultOn: settings.teamModeDefault,
       dispatch: settings.dispatch,
@@ -2328,6 +2425,21 @@ export function createFakeBackend(): BoardBackend & FakeBackendControls {
       }
       if (next.column !== task.column || next.ownerSessionId !== task.ownerSessionId) {
         Object.assign(next, { needsUser: false, auto: null });
+        // 和 hub 一樣記 audit（摘要的「完成的任務」讀它）。
+        audit.unshift({
+          id: crypto.randomUUID(),
+          userId: demoUser.id,
+          sessionId: next.ownerSessionId,
+          action: 'task.update',
+          detail: JSON.stringify({
+            taskId: id,
+            teamId: next.teamId,
+            number: next.number,
+            column: next.column,
+            ownerSessionId: next.ownerSessionId,
+          }),
+          at: new Date().toISOString(),
+        });
       }
       return Object.assign(task, next);
     },

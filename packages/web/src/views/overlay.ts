@@ -12,6 +12,7 @@ export type RightPanel =
  * search：全域搜尋（P3 §3）。桌面是置中次畫面，手機是全螢幕頁 `#/search`（網址可帶 `?q=`）。
  * transcript：某個 session 的對話紀錄 `#/transcript/<id>?at=<序號>`（搜尋結果按 ⌘Enter 開，P3 ③b）。
  * usage：用量詳情 `#/usage`（GM 2026-11-09），從頁首的「近 30 天 N token」或側欄用量打開。
+ * summary：每日／每週摘要 `#/summary`（GM 2026-12-06，CONTRACTS §33），從側欄或手機收件匣頂部打開。
  * machines：機器面板（發版與自動更新）`#/machines`，從設定的機器區或側欄的機器區打開；推播「更新失敗」也開這裡。
  * crossReview：交叉審查（Codex 第二輪）`#/cross-review/<id>`；發起是 `#/cross-review/new?session=<id>`。
  * gitInit：在這個 session 的資料夾 git init `#/git-init/<sessionId>`（卡片「⋯」，CONTRACTS §24.5）。
@@ -26,7 +27,8 @@ export type ModalKind =
   | 'usage'
   | 'machines'
   | 'crossReview'
-  | 'gitInit';
+  | 'gitInit'
+  | 'summary';
 
 /**
  * 浮動的次畫面（GM 2026-11-14，STYLE §5.2）：建立型的表單不擋畫布——沒有暗化遮罩、背後不 inert，
@@ -91,6 +93,8 @@ export function parseHash(hash: string): RouteView {
       return { kind: 'board', right: 'keep', modal: 'usage' };
     case 'machines':
       return { kind: 'board', right: 'keep', modal: 'machines' };
+    case 'summary':
+      return { kind: 'board', right: 'keep', modal: 'summary' };
     case 'cross-review':
       return { kind: 'board', right: 'keep', modal: 'crossReview' };
     case 'git-init':
@@ -112,6 +116,9 @@ export const inboxHash = (sessionId?: string | null) =>
 export const MEMORY_HASH = '#/memory';
 
 export const USAGE_HASH = '#/usage';
+
+/** 每日／每週摘要（§33）。 */
+export const SUMMARY_HASH = '#/summary';
 
 /** 交叉審查的結果（Codex 第二輪）。 */
 export const crossReviewHash = (reviewId: string) =>
