@@ -81,6 +81,8 @@ const CALL_SITES = new Set([
   'packages/daemon/src/session.ts pty-write',
   // 連不上 session host 時叫服務管理程式拉起它（launchctl kickstart／systemctl --user start／schtasks /Run）
   'packages/daemon/src/sessionHostLauncher.ts child-process',
+  // Windows：找出／收掉這份安裝的 session host 程序（PowerShell Get-CimInstance 只讀指令列、taskkill），事故 6 後續
+  'packages/daemon/src/hostProcesses.ts child-process',
   // 重開前確認上一個 agent 還在不在：只跑 `ps -o lstart= <pid>` 讀啟動時間（2026-11-10 審查 S1）
   'packages/daemon/src/processCheck.ts child-process',
   'packages/daemon/src/resources.ts child-process',

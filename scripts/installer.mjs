@@ -43,7 +43,13 @@ import {
   versionAtLeast,
 } from './lib/node-runtime.mjs';
 import { agentsStillRunning } from './lib/process-start.mjs';
-import { listProcesses, serviceProcessIds, stopProcesses } from './lib/service-processes.mjs';
+import {
+  listProcesses,
+  serviceProcessIds,
+  sessionHostProcessIds,
+  staleSessionHostIds,
+  stopProcesses,
+} from './lib/service-processes.mjs';
 import {
   cleanTrash,
   isLink,
@@ -1103,10 +1109,25 @@ function startService(role, ctx, { restart, mustBootstrap = false, checkRunning 
 const serviceEntry = (role, paths) =>
   role === SESSION_HOST ? runningHostFiles(paths).main : join(paths.current, ...ENTRY[role]);
 
-/** Windows：這個服務現在活著的 node 程序（指令列含入口檔）；查不了回 null。 */
+/**
+ * Windows：這個服務現在活著的 node 程序（指令列含入口檔）；查不了回 null。
+ * session host 收**這份安裝所有**的 host（不限目前路徑，CONTRACTS §20.8 事故 6 後續）：更早版本從舊路徑
+ * （`current\`、`releases\<版本>\`）跑的 host 還占著 named pipe 時，只收目前路徑的收不到它，新 host 開不起來、
+ * daemon 一直連到舊的。只認安裝根目錄底下的 `session-host\dist\main.mjs`，別的 node 不動。
+ */
 function windowsServicePids(role, paths) {
   const list = listProcesses();
-  return list === null ? null : serviceProcessIds(list, serviceEntry(role, paths));
+  if (list === null) return null;
+  return role === SESSION_HOST
+    ? sessionHostProcessIds(list, paths.root)
+    : serviceProcessIds(list, serviceEntry(role, paths));
+}
+
+/** Windows：不是從目前入口檔跑的 session host（舊路徑留下的）；不是 Windows 或查不了回空陣列。 */
+function staleWindowsHosts(paths) {
+  if (!isWindows) return [];
+  const list = listProcesses();
+  return list === null ? [] : staleSessionHostIds(list, paths.root, runningHostFiles(paths).main);
 }
 
 /** /End 之後等服務的程序自己結束多久（/End 真的收得掉時不必動手）。 */
@@ -1535,8 +1556,23 @@ async function install(argv) {
   const newProtocol = sessionHostProtocol(appHostFiles(options.source));
   const protocolChanged =
     hostInstalled && newProtocol !== null && newProtocol !== (state.sessionHostProtocol ?? null);
+  // Windows：還有從舊路徑跑的 session host（更早版本留下的，2026-11-20 事故）也要換：它占著 pipe，新 daemon 連不上。
+  const staleHosts = hostWanted && hostInstalled ? staleWindowsHosts(paths) : [];
   const restartHost =
-    hostWanted && hostInstalled && (protocolChanged || Boolean(options['restart-session-host']));
+    hostWanted &&
+    hostInstalled &&
+    (protocolChanged || staleHosts.length > 0 || Boolean(options['restart-session-host']));
+  const restartWhy = protocolChanged
+    ? t(
+        `協定從 ${state.sessionHostProtocol ?? '舊版'} 變成 ${newProtocol}`,
+        `protocol ${state.sessionHostProtocol ?? 'old'} → ${newProtocol}`,
+      )
+    : staleHosts.length > 0
+      ? t(
+          `還有從舊路徑跑的 session host（pid ${staleHosts.join('、')}）`,
+          `a session host from an old path is still running (pid ${staleHosts.join(', ')})`,
+        )
+      : '--restart-session-host';
   if (options['keep-session-host']) {
     say(
       t(
@@ -1551,8 +1587,8 @@ async function install(argv) {
     if (busy.length > 0) {
       fail(
         t(
-          `session host 需要重啟（${protocolChanged ? `協定從 ${state.sessionHostProtocol ?? '舊版'} 變成 ${newProtocol}` : '加了 --restart-session-host'}），重啟會結束所有 agent，但還有 ${busy.length} 個 session 在工作（RUN／PERM／PLAN／starting）。等它們停下來再執行一次同樣的指令。這次什麼都沒有改。`,
-          `The session host must restart (${protocolChanged ? `protocol ${state.sessionHostProtocol ?? 'old'} → ${newProtocol}` : '--restart-session-host'}), which ends every agent, but ${busy.length} session(s) are still working. Run the same command again once they stop. Nothing was changed.`,
+          `session host 需要重啟（${restartWhy}），重啟會結束所有 agent，但還有 ${busy.length} 個 session 在工作（RUN／PERM／PLAN／starting）。等它們停下來再執行一次同樣的指令。這次什麼都沒有改。`,
+          `The session host must restart (${restartWhy}), which ends every agent, but ${busy.length} session(s) are still working. Run the same command again once they stop. Nothing was changed.`,
         ),
         EXIT_BUSY,
       );

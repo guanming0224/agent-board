@@ -57,6 +57,14 @@ import { hookSettingsLockKey, withFileLock } from './fileLock';
 import { downMarkerPath, HookServer, type HookOutput } from './hookServer';
 import { attachTimeoutFor, HostPtyBackend } from './hostPty';
 import { agentsStillRunning, agentStillRunning } from './processCheck';
+import {
+  cleanupBlockedBy,
+  hostProcessControl,
+  readCleanupHistory,
+  recordCleanup,
+  type HostProcess,
+  type HostProcessControl,
+} from './hostProcesses';
 import { HubClient } from './hubClient';
 import { errorMessage, log } from './log';
 import {
@@ -83,7 +91,12 @@ import {
 import { localPtyBackend, type PtyBackend } from './pty';
 import { buildClaudeArgs, ManagedSession } from './session';
 import { InputHealthMonitor } from './inputHealth';
-import { launchSessionHost, restartCommand, restartSessionHost } from './sessionHostLauncher';
+import {
+  endSessionHostTask,
+  launchSessionHost,
+  restartCommand,
+  restartSessionHost,
+} from './sessionHostLauncher';
 import {
   pruneSnapshots,
   readSnapshot,
@@ -224,6 +237,13 @@ export interface DaemonDeps {
   restartSessionHost?: (service: string) => Promise<boolean>;
   /** 輸入健康偵測的回顯時限（毫秒；測試縮短）。 */
   inputEchoWindowMs?: number;
+  /**
+   * 找出／收掉這份安裝的 session host 程序（Windows，CONTRACTS §20.8 事故 6 後續）。不給：Windows 而且有安裝根目錄
+   * （AGENT_BOARD_INSTALL_ROOT）才用真的（PowerShell CIM＋taskkill），其他平台 null。測試用替身。
+   */
+  hostProcesses?: HostProcessControl | null;
+  /** 收掉 host 之後等它的程序出現的上限（毫秒；測試縮短）。 */
+  hostStartWaitMs?: number;
 }
 
 /** 拉起 session host 之後等它能連的時間。 */
@@ -238,6 +258,10 @@ const SESSION_HOST_RETRY_MAX_MS = 4_000;
 const SESSION_HOST_RECOVER_WAIT_MS = 30_000;
 /** 舊模式下多久試一次切回 host。 */
 const SESSION_HOST_RETURN_INTERVAL_MS = 30_000;
+/** Windows：收掉 host 之後 /Run，等它的程序出現的上限（同安裝程式）。 */
+const HOST_START_WAIT_MS = 15_000;
+/** 判定 host「已無法回應」：握手的時限。 */
+const HOST_UNRESPONSIVE_TIMEOUT_MS = 10_000;
 /** 輸入健康警示的固定文字（不帶使用者輸入內容）。 */
 const INPUT_STUCK_ALERT =
   '送給 session 的輸入連續沒有任何回應（連回顯都沒有），session host 的輸入可能失效。請到機器頁按「重啟 session host」（該機所有 agent 會結束一次，之後自動接回）。';
@@ -442,10 +466,18 @@ export class Daemon {
   private staleApprovals: Approval[] = [];
   /** 啟動時接回 session host 裡的 session 完成前，hook 先等著（重試中的 hook 才找得到 session）。 */
   private sessionsReady: Promise<void> = Promise.resolve();
+  /** Windows：找出／收掉 session host 程序（面板重啟、自動收掉不能用的 host）；不支援的平台 null。 */
+  private readonly hostProcesses: HostProcessControl | null;
 
   constructor(private readonly deps: DaemonDeps) {
     const { config } = deps;
     this.baseEnv = deps.baseEnv ?? process.env;
+    this.hostProcesses =
+      deps.hostProcesses !== undefined
+        ? deps.hostProcesses
+        : process.platform === 'win32' && config.installRoot
+          ? hostProcessControl(config.installRoot)
+          : null;
     this.store = new SessionStore(config.dataDir);
     this.usageHistory = new UsageHistoryScanner(join(config.dataDir, USAGE_HISTORY_CACHE_FILE));
     // hub 還沒連上時也要擋危險指令：用上次下發的規則，再不然用預設值。
@@ -554,7 +586,7 @@ export class Daemon {
     return {
       mode: this.hostMode,
       inputSuspect: this.inputHealth.suspect,
-      canRestart: this.hostMode !== 'off' && !!service && restartCommand(service) !== null,
+      canRestart: this.hostMode !== 'off' && !!service && this.canRestartHost(service),
     };
   }
 
@@ -642,23 +674,182 @@ export class Daemon {
     this.setHostMode('host');
   }
 
+  /**
+   * 這台能不能自己重啟 session host：Windows（有安裝根目錄，找得到 host 的 node 程序）走 restartHostByProcesses；
+   * macOS／Linux 走服務管理程式（restartCommand）。服務名稱只收 [\w.-]+。
+   */
+  private canRestartHost(service: string): boolean {
+    if (!/^[\w.-]+$/.test(service)) return false;
+    return this.hostProcesses !== null || restartCommand(service) !== null;
+  }
+
   /** 面板「重啟 session host」（CONTRACTS §20.8）：host 先收掉所有 agent，daemon 重新連上後用 --resume 接回。 */
   private async restartHostService(): Promise<void> {
     const service = this.deps.config.sessionHostService;
-    if (!service || restartCommand(service) === null) {
+    if (!service || !this.canRestartHost(service)) {
       log.warn('收到重啟 session host 的要求，但這台不能自己重啟（沒有服務名稱或不支援的平台）');
       return;
     }
     if (this.restartingHost) return;
     this.restartingHost = true;
+    const wasUnusable = this.hostMode === 'unusable';
     log.warn('使用者要求重啟 session host：該機所有 agent 會結束一次，之後接回');
     try {
-      const ok = await (this.deps.restartSessionHost ?? restartSessionHost)(service);
+      // Windows：schtasks /End 收不到 cmd 底下的 node（事故 6），自己找出 host 的 node 程序結束、再 /Run。
+      const ok = this.hostProcesses
+        ? await this.restartHostByProcesses(service, '使用者要求重啟')
+        : await (this.deps.restartSessionHost ?? restartSessionHost)(service);
       if (!ok) log.warn('重啟 session host 的指令失敗');
-      // 舊模式下（host 原本就沒連著）：等 host 準備好（token／socket）就切回，不等下一輪 30 秒（審查 N7）。
-      if (!this.host) await this.returnToHostSoon();
+      if (ok && wasUnusable && !this.host) {
+        // 原本不能用（協定不相容、證明不了身分）：舊 host 連同它的 agent 都結束了，被擋住的 session 照一般規則接回。
+        await this.reconnectAfterHostReplaced();
+      } else if (!this.host) {
+        // 舊模式下（host 原本就沒連著）：等 host 準備好（token／socket）就切回，不等下一輪 30 秒（審查 N7）。
+        await this.returnToHostSoon();
+      }
     } finally {
       this.restartingHost = false;
+    }
+  }
+
+  /**
+   * Windows：結束這份安裝**所有**的 session host 程序（不限目前路徑，連同它們養的 agent），再叫工作排程器 /Run、
+   * 等 host 的程序出現（最多 15 秒；沒出現就 /End＋/Run 再一次，IgnoreNew 會默默略過 /Run）。回傳有沒有成功。
+   * daemon 之後照既有流程重連：連著的 host 斷線 → handleHostLost → --resume 接回。
+   */
+  private async restartHostByProcesses(
+    service: string,
+    why: string,
+    found?: readonly HostProcess[],
+  ): Promise<boolean> {
+    const control = this.hostProcesses;
+    if (!control) return false;
+    const hosts = found ?? (await control.find());
+    if (hosts === null) {
+      log.warn(`${why}：查不到程序清單，沒辦法找出 session host，不重啟`);
+      return false;
+    }
+    if (hosts.length > 0) {
+      const pids = hosts.map((h) => h.pid);
+      log.warn(
+        `${why}：結束 ${pids.length} 個 session host 程序（pid ${pids.join('、')}；連同它養的 agent）`,
+      );
+      const left = await control.kill(pids);
+      if (left.length > 0) {
+        log.error(`session host 的程序結束不了（pid ${left.join('、')}），沒有重開`);
+        return false;
+      }
+    }
+    const launch = this.deps.launchSessionHost ?? launchSessionHost;
+    await launch(service);
+    if (await this.waitHostProcess(control)) return true;
+    log.warn('session host 啟動後沒看到它的程序：結束工作再啟動一次');
+    await endSessionHostTask(service);
+    await launch(service);
+    if (await this.waitHostProcess(control)) return true;
+    log.error(
+      `叫工作排程器啟動 ${service} 之後 ${HOST_START_WAIT_MS / 1000} 秒內沒有 session host 的程序`,
+    );
+    return false;
+  }
+
+  /** 等 session host 的程序出現（查不了程序清單當成有）。 */
+  private async waitHostProcess(control: HostProcessControl): Promise<boolean> {
+    const deadline = Date.now() + (this.deps.hostStartWaitMs ?? HOST_START_WAIT_MS);
+    for (;;) {
+      const hosts = await control.find();
+      if (hosts === null || hosts.length > 0) return true;
+      if (Date.now() > deadline || this.stopping) return false;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+
+  /**
+   * 不能用的 host 已經換掉（舊 host 連同它的 agent 都結束了）：解除「不自動重開」，被擋住的 session 照一般規則
+   * 接回（resumeEach 還會用快照的 pid＋啟動時間再查一次 agent 在不在，還在就照樣擋）。
+   */
+  private async reconnectAfterHostReplaced(): Promise<void> {
+    this.resumeBlock = null;
+    this.blocked.clear();
+    this.alerts.delete('session_host_unauthorized');
+    await this.recoverFromHostLoss();
+  }
+
+  /**
+   * daemon 判定 host 不能用（協定不相容、證明不了身分、回覆格式錯、沒回應）時，Windows 自動收掉這份安裝所有的
+   * session host 再重開（2026-11-20 Windows 事故：更早版本從舊路徑跑的 host 一直占著 pipe）。保守：
+   * - 只在 Windows（有 hostProcesses）、有服務名稱、不是 off；
+   * - 找不到 agent-board 的 host 程序（pipe 可能被別的程式占）不動；
+   * - host 有子程序（可能還養著 agent）或快照記的 agent 還在跑就不動——除非 host 本身已無法回應（10 秒內連握手都沒有）；
+   * - 節流：兩次至少隔 10 分鐘、24 小時最多 3 次（記在 `<dataDir>/session-host-cleanup.json`，daemon 重啟也算），
+   *   不會變成反覆重啟的迴圈。
+   * 每一步都寫 log。回傳有沒有收掉並重開（呼叫端再連一次）。
+   */
+  private async cleanUpUnusableHost(failure: Error): Promise<boolean> {
+    const { config } = this.deps;
+    const service = config.sessionHostService;
+    if (!this.hostProcesses || !service || config.sessionHost === 'off') return false;
+    const reason = failure instanceof HostConnectError ? failure.reason : null;
+    if (
+      reason !== 'protocol_mismatch' &&
+      reason !== 'unauthorized' &&
+      reason !== 'bad_reply' &&
+      reason !== 'timeout'
+    ) {
+      return false;
+    }
+    const blockedBy = cleanupBlockedBy(readCleanupHistory(config.dataDir));
+    if (blockedBy) {
+      log.warn(`session host 不能用（${failure.message}），這次不自動收掉：${blockedBy}`);
+      return false;
+    }
+    const hosts = await this.hostProcesses.find();
+    if (hosts === null) {
+      log.warn(`session host 不能用（${failure.message}），查不到程序清單，不自動收掉`);
+      return false;
+    }
+    if (hosts.length === 0) {
+      log.warn(
+        `session host 不能用（${failure.message}），但找不到這份安裝的 session host 程序（可能是別的程式占用），不動`,
+      );
+      return false;
+    }
+    const unresponsive = reason === 'timeout' && (await this.hostUnresponsive());
+    if (!unresponsive) {
+      const parents = hosts.filter((h) => h.children > 0).map((h) => h.pid);
+      const live = await this.idsWithLiveAgent();
+      if (parents.length > 0 || live.size > 0) {
+        log.warn(
+          `session host 不能用（${failure.message}），但可能還有 agent 掛在上面（${parents.length > 0 ? `host pid ${parents.join('、')} 有子程序` : ''}${parents.length > 0 && live.size > 0 ? '；' : ''}${live.size > 0 ? `${live.size} 個 session 的 agent 還在跑` : ''}），不自動收掉。等 session 停下後在機器頁按「重啟 session host」，或重新安裝並加 --restart-session-host。`,
+        );
+        return false;
+      }
+    }
+    try {
+      recordCleanup(config.dataDir);
+    } catch (error) {
+      // 記不下來就不做：不然節流失效，可能反覆重啟。
+      log.warn(`記不下自動收掉 session host 的紀錄（${errorMessage(error)}），這次不動`);
+      return false;
+    }
+    return this.restartHostByProcesses(
+      service,
+      `session host 不能用（${failure.message}）${unresponsive ? '而且沒有回應' : '而且沒有 agent 掛在上面'}，自動收掉再重開`,
+      hosts,
+    );
+  }
+
+  /** host 是否已無法回應：給 10 秒完成握手，還是逾時才算（忙一下的 host 不會被當成死掉）。 */
+  private async hostUnresponsive(): Promise<boolean> {
+    try {
+      const client = await SessionHostClient.connect(hostEndpoint(this.deps.config.dataDir), {
+        timeoutMs: HOST_UNRESPONSIVE_TIMEOUT_MS,
+        protocol: this.deps.config.sessionHostTestProtocol,
+      });
+      client.close();
+      return false;
+    } catch (error) {
+      return error instanceof HostConnectError && error.reason === 'timeout';
     }
   }
 
@@ -900,6 +1091,16 @@ export class Daemon {
         // host 在，但這次沒連上（剛啟動 token 還沒寫好、忙）：再試一下。
         await retryUntil(Date.now() + waitMs);
       }
+    }
+    // Windows：host 在但不能用（舊路徑留下的舊 host 占著 pipe 等）→ 符合條件就收掉所有 host 再重開、再連一次。
+    if (
+      result instanceof Error &&
+      this.hostProcesses !== null &&
+      (await probeHost(endpoint)) !== 'absent' &&
+      (await this.cleanUpUnusableHost(result))
+    ) {
+      result = await this.tryConnectHost();
+      await retryUntil(Date.now() + (this.deps.sessionHostLaunchWaitMs ?? HOST_START_WAIT_MS));
     }
     if (result instanceof Error) {
       const failure = result;
