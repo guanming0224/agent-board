@@ -340,7 +340,9 @@ test('傳檔案（§29）：按 📎 選檔，路徑貼進終端機、指令框�
   await shot(page, 'upload-done');
 });
 
-test('清單每一項有一行說明：等你決定的寫請求內容，其他是最後一行輸出（§31.1）', async ({ page }) => {
+test('清單每一項有一行說明：等你決定的寫請求內容，其他是最後一行輸出（§31.1）', async ({
+  page,
+}) => {
   await page.goto('/#/terminal/s-ml');
   await expect(page.getByTestId('full-item-s-auth').locator('.wait.asks')).toHaveText(
     'Bash：npm test -- auth',

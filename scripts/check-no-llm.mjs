@@ -122,6 +122,8 @@ const CALL_SITES = new Set([
   'packages/web/src/shared/hubBackend.ts fetch',
   'packages/web/src/shared/hubBackend.ts websocket',
   'packages/web/src/shared/hubBackend.ts terminal-input',
+  // 新版提示（CONTRACTS §34，2026-12-06）：同源 GET /api/health 讀 buildId，比對開頁時的版本。
+  'packages/web/src/shared/newVersion.ts fetch',
   'packages/web/src/terminal/controller.ts terminal-input',
   'packages/web/src/canvas/CommandInput.tsx send-prompt',
   'packages/web/src/canvas/DoneHint.tsx send-prompt',

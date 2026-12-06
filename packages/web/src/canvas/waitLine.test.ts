@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Approval } from '@agent-board/protocol';
 import { waitLine } from './waitLine';
 
-const session = (over: Partial<{ status: string; statusDetail: string | null; lastLines: string[] }> = {}) =>
-  ({ status: 'waiting_input', statusDetail: null, lastLines: [], ...over }) as never;
+const session = (
+  over: Partial<{ status: string; statusDetail: string | null; lastLines: string[] }> = {},
+) => ({ status: 'waiting_input', statusDetail: null, lastLines: [], ...over }) as never;
 
 const approval = (over: Partial<Approval>): Approval => ({
   id: 'a1',
@@ -27,7 +28,10 @@ describe('waitLine（展開頁清單的一行說明，§31.1）', () => {
   it('改檔：工具＋檔名', () => {
     const line = waitLine(
       session(),
-      approval({ toolName: 'Edit', toolInput: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' } }),
+      approval({
+        toolName: 'Edit',
+        toolInput: { file_path: 'src/a.ts', old_string: 'a', new_string: 'b' },
+      }),
     );
     expect(line).toEqual({ kind: 'tool', tool: 'Edit', text: 'src/a.ts' });
   });
@@ -35,7 +39,10 @@ describe('waitLine（展開頁清單的一行說明，§31.1）', () => {
     expect(
       waitLine(
         session(),
-        approval({ kind: 'question', toolInput: { questions: [{ question: '要用哪個？' }, { question: '第二題' }] } }),
+        approval({
+          kind: 'question',
+          toolInput: { questions: [{ question: '要用哪個？' }, { question: '第二題' }] },
+        }),
       ),
     ).toEqual({ kind: 'question', text: '要用哪個？' });
     expect(
@@ -43,7 +50,12 @@ describe('waitLine（展開頁清單的一行說明，§31.1）', () => {
     ).toEqual({ kind: 'plan', text: '# 計畫' });
   });
   it('沒有請求：錯誤用狀態說明，其他用最後一行輸出；都沒有就 null', () => {
-    expect(waitLine(session({ status: 'error', statusDetail: 'API Error', lastLines: ['x'] }), undefined)).toEqual({
+    expect(
+      waitLine(
+        session({ status: 'error', statusDetail: 'API Error', lastLines: ['x'] }),
+        undefined,
+      ),
+    ).toEqual({
       kind: 'text',
       text: 'API Error',
     });
