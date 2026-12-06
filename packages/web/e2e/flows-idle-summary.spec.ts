@@ -32,6 +32,11 @@ const idleLead = (page: Page) =>
   );
 
 test.beforeEach(async ({ page }) => {
+  // 摘要的「今天」從當地 0:00 算，demo 的 session 是 90 分鐘前開的、等你決定有一筆是 3 小時前：
+  // 半夜跑會跨日。把瀏覽器的時鐘固定在今天下午 2 點（計時器照常跑），數字才穩定。
+  const afternoon = new Date();
+  afternoon.setHours(14, 0, 0, 0);
+  await page.clock.setFixedTime(afternoon);
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.hostname === '127.0.0.1' || !url.protocol.startsWith('http')) return route.continue();
