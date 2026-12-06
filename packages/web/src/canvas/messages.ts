@@ -118,6 +118,8 @@ registerMessages('zh-TW', {
   'canvas.inbox.wideHint': '抽屜加寬到 760px，看 diff 比較清楚',
   'canvas.full.list': 'Session',
   'canvas.full.solo': '單獨 session',
+  'canvas.full.waitPlan': '計畫：{text}',
+  'canvas.full.waitQuestion': '提問：{text}',
   'canvas.full.zoneEmpty': '這個分頁沒有 session。',
   'canvas.full.side': '審核與交接',
   'canvas.full.missing': '找不到這個 session，可能已經封存或移除。回畫布看其他 session。',
@@ -320,6 +322,8 @@ registerMessages('en', {
   'canvas.inbox.wideHint': 'Widen the drawer to 760px to read diffs',
   'canvas.full.list': 'Sessions',
   'canvas.full.solo': 'Solo sessions',
+  'canvas.full.waitPlan': 'Plan: {text}',
+  'canvas.full.waitQuestion': 'Question: {text}',
   'canvas.full.zoneEmpty': 'No sessions in this tab.',
   'canvas.full.side': 'Review and handoff',
   'canvas.full.missing':

@@ -2,7 +2,7 @@
 // 畫布在這頁是卸載的，同一個瀏覽器分頁裡每個 session 最多只有一個 TerminalView 在訂閱與送 resize。
 import { useEffect, useState } from 'react';
 import { HandoffTrigger } from '@agent-board/protocol';
-import type { HandoffRule, Session, Team, TeamMember } from '@agent-board/protocol';
+import type { Approval, HandoffRule, Session, Team, TeamMember } from '@agent-board/protocol';
 import { SessionReviewCards } from '../flows';
 import { SessionGitInitPanel } from '../flows/SessionGitInit';
 import { SessionModelPanel } from '../flows/SessionModelPanel';
@@ -24,6 +24,7 @@ import {
   handsClass,
   Lamp,
   LoadingState,
+  dangerApproval,
   pendingQueue,
   StaleBanner,
   useBoardLoad,
@@ -33,6 +34,7 @@ import { CommandInput } from './CommandInput';
 import { DoneHint } from './DoneHint';
 import { CardHead, cardClass, NO_INPUT, useSizeNote } from './SessionNode';
 import { teamForHandoff } from './teams';
+import { waitLine, type WaitLine } from './waitLine';
 import { sessionFromHash, terminalHash } from './terminalRoute';
 import './canvas.css';
 import './expanded.css';
@@ -115,6 +117,7 @@ function SessionList({ currentId }: { currentId: string | null }) {
                     <Age session={s} />
                   </span>
                   <span className="title">{s.name}</span>
+                  <WaitLineText line={waitLine(s, firstApproval(approvals, s.id))} />
                 </a>
               </li>
             ))}
@@ -123,6 +126,38 @@ function SessionList({ currentId }: { currentId: string | null }) {
       ))}
       {groups.length === 0 && <p className="hint">{t('canvas.full.zoneEmpty')}</p>}
     </nav>
+  );
+}
+
+/** 同一 session 有好幾筆在等：危險指令優先，其餘取最早的一筆（和審核卡同一個）。 */
+function firstApproval(approvals: readonly Approval[], sessionId: string): Approval | undefined {
+  return (
+    dangerApproval(approvals, sessionId) ??
+    approvals
+      .filter((a) => a.sessionId === sessionId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
+  );
+}
+
+/** 清單項目的一行說明（§31.1）：等你決定的標「等你」，其他是最後一行輸出（淡色）。遮蔽照設定。 */
+function WaitLineText({ line }: { line: WaitLine | null }) {
+  const t = useT();
+  const mask = useMaskText();
+  if (!line) return null;
+  const text =
+    line.kind === 'tool'
+      ? line.text
+        ? `${line.tool}：${mask(line.text)}`
+        : line.tool
+      : line.kind === 'plan'
+        ? t('canvas.full.waitPlan', { text: mask(line.text) })
+        : line.kind === 'question'
+          ? t('canvas.full.waitQuestion', { text: mask(line.text) })
+          : mask(line.text);
+  return (
+    <span className={`wait${line.kind === 'text' ? '' : ' asks'}`} title={text}>
+      {text}
+    </span>
   );
 }
 

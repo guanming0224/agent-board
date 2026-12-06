@@ -56,6 +56,19 @@
 .xpand-item .title {
   font-size: 13.5px;
 }
+/* 一行說明（§31.1）：最後一行輸出淡色、等你決定的用一般字色；一行放不下就省略號，滑過看全文。 */
+.xpand-item .wait {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.xpand-item .wait.asks {
+  color: var(--fg-muted);
+}
 
 .xpand-main {
   overflow: hidden;
