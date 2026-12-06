@@ -295,7 +295,8 @@ export function updateDeferReason(
  * mode：host＝agent 由 session host 養著；legacy＝連不上 host，daemon 自己開 PTY（daemon 重啟時 agent 會結束）；
  * unusable＝host 還在但不能用（協定不相容、token 不符）；off＝設定成不用 host。
  * inputSuspect：送了輸入卻完全沒有輸出、連續發生（host 輸入可能失效）。
- * canRestart：這台 daemon 能自己重啟 session host（有服務名稱、Mac／Linux）。
+ * canRestart：這台 daemon 能自己重啟 session host（有服務名稱；Mac／Linux 用服務管理程式，Windows 要有安裝根目錄，
+ * 由 daemon 找出 host 的 node 程序結束再 /Run，CONTRACTS §20.8）。舊版 Windows daemon 回 false。
  */
 export const SessionHostState = z.object({
   mode: z.enum(['host', 'legacy', 'unusable', 'off']),

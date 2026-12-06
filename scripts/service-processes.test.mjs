@@ -12,7 +12,10 @@ import {
   listProcesses,
   LIST_TIMEOUT_MS,
   parseProcessList,
+  isSessionHostCommand,
   serviceProcessIds,
+  sessionHostProcessIds,
+  staleSessionHostIds,
   stopProcesses,
   WINDOWS_LIST_ARGS,
 } from './lib/service-processes.mjs';
@@ -93,6 +96,49 @@ describe('service-processes', () => {
     );
   });
 
+  it('session host（事故 6 後續）：安裝根目錄底下任何一份 session-host\\dist\\main.mjs 都算，別的 node 不算；舊路徑的另外列出', () => {
+    const root = 'C:\\Users\\王 小明\\AppData\\Local\\agent-board';
+    const node = '"C:\\Program Files\\nodejs\\node.exe"';
+    const current = `${root}\\session-host\\dist\\main.mjs`;
+    const list = [
+      { pid: 1, command: `${node} "${current}"` },
+      { pid: 2, command: `${node} "${root}\\current\\session-host\\dist\\main.mjs"` },
+      {
+        pid: 3,
+        command: `node ${root.toLowerCase().replaceAll('\\', '/')}/releases/0.1.9/session-host/dist/main.mjs`,
+      },
+      { pid: 4, command: `${node} "${root}\\session-host.new\\dist\\main.mjs"` },
+      { pid: 5, command: `cmd.exe /c "${root}\\services\\run-session-host.cmd"` },
+      { pid: 6, command: `${node} "C:\\dev\\agent-board\\packages\\session-host\\dist\\main.mjs"` },
+      { pid: 7, command: `${node} "${root}-dev\\session-host\\dist\\main.mjs"` },
+      { pid: 8, command: `"C:\\x\\claude.exe" "${current}"` },
+      { pid: 9, command: `${node} "${root}\\scripts\\updater.mjs" "${current}"` },
+    ];
+    assert.deepEqual(sessionHostProcessIds(list, root, { windows: true, self: 0 }), [1, 2, 3]);
+    assert.deepEqual(sessionHostProcessIds(list, root, { windows: true, self: 2 }), [1, 3]);
+    assert.deepEqual(staleSessionHostIds(list, root, current, { windows: true, self: 0 }), [2, 3]);
+    assert.equal(isSessionHostCommand(list[0].command, '', { windows: true }), false);
+    assert.equal(isSessionHostCommand(list[0].command, `${root}\\`, { windows: true }), true);
+    // Mac／Linux：ps 沒有引號、路徑可能有空白；分大小寫。
+    const unixRoot = '/home/a b/.local/share/agent-board';
+    assert.equal(
+      isSessionHostCommand(`/usr/bin/node ${unixRoot}/session-host/dist/main.mjs`, unixRoot, {
+        windows: false,
+      }),
+      true,
+    );
+    assert.equal(
+      isSessionHostCommand(
+        `/usr/bin/node /HOME/a b/.local/share/agent-board/session-host/dist/main.mjs`,
+        unixRoot,
+        {
+          windows: false,
+        },
+      ),
+      false,
+    );
+  });
+
   it('stopProcesses：只對還活著的動手；等到都不在；逾時回傳還活著的', () => {
     const living = new Set([1, 2]);
     const killed = [];
@@ -141,6 +187,8 @@ describe('service-processes', () => {
         await new Promise((done) => setTimeout(done, 200));
       }
       assert.deepEqual(found, [pid]);
+      // 不是 session host 的入口：用 session host 的規則找不到它（不會誤殺）。
+      assert.deepEqual(sessionHostProcessIds(listProcesses(), dir), []);
       assert.deepEqual(stopProcesses(found), []);
     } finally {
       rmSync(dir, { recursive: true, force: true });

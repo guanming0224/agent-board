@@ -15,7 +15,7 @@ import { gapNotice } from './hostPty';
 import { downMarkerPath } from './hookServer';
 import { clearMcpDir, readMcpSecret, repointMcpConfig, writeMcpFiles } from './mcpFiles';
 import { screenCorrection } from './session';
-import { launchCommand, restartCommand } from './sessionHostLauncher';
+import { endSessionHostTask, launchCommand, restartCommand } from './sessionHostLauncher';
 import { sessionHostService } from './config';
 import {
   pruneSnapshots,
@@ -308,12 +308,18 @@ describe('其他', () => {
       command: 'systemctl',
       args: ['--user', 'restart', 'agent-board-session-host.service'],
     });
+    // Windows 不走服務管理程式的重啟（schtasks /End 收不到 cmd 底下的 node），由 daemon 找出 host 的程序結束再 /Run。
     expect(restartCommand('AgentBoard-session-host', 'win32', null)).toBeNull();
     expect(restartCommand('a b; rm -rf ~', 'darwin', 501)).toBeNull();
     expect(restartCommand('../x', 'linux', 1000)).toBeNull();
     expect(sessionHostService('com.agent-board.session-host')).toBe('com.agent-board.session-host');
     expect(sessionHostService(undefined)).toBeNull();
     expect(sessionHostService('x/../y')).toBeNull();
+  });
+
+  it('schtasks /End 只在 Windows、服務名稱合格式時才跑', async () => {
+    expect(await endSessionHostTask('AgentBoard-session-host', 'darwin')).toBe(false);
+    expect(await endSessionHostTask('a b; x', 'win32')).toBe(false);
   });
 
   it('停止記號在 socket 旁邊；Windows named pipe 沒有', () => {

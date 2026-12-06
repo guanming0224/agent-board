@@ -156,7 +156,7 @@ export function createFakeReleases(
     unverified(r) && !r.allowUnverified ? ('platform_unverified' as const) : null;
 
   const hostState = (r: DemoRelease): SessionHostState =>
-    r.sessionHost ?? { mode: 'host', inputSuspect: false, canRestart: r.os !== 'win32' };
+    r.sessionHost ?? { mode: 'host', inputSuspect: false, canRestart: true };
 
   const overview = (): ReleaseOverview => ({
     hub: {

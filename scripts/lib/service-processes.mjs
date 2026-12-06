@@ -114,3 +114,51 @@ export function stopProcesses(pids, options = {}) {
     sleepMs(100);
   }
 }
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 這個指令列是不是「這份安裝的某一個 session host」（CONTRACTS §20.8，事故 6 後續）：
+ * node 直接跑 `<安裝根目錄>\…\session-host\dist\main.mjs`，不限是哪一個子資料夾（現在的 `session-host\`、
+ * 更早版本從 `current\`、`app\`、`releases\<版本>\` 跑的都算）。三個條件都要成立才算，避免誤殺別的 node：
+ * 1. 執行檔的檔名是 node（node.exe）——cmd.exe、conhost.exe、claude 都不算；
+ * 2. 緊接在後的第一個參數（腳本）以安裝根目錄開頭（前面只能是空白或引號）；
+ * 3. 那個參數以 `session-host\dist\main.mjs` 結尾（`session-host.new` 等暫存資料夾不算），中間沒有引號。
+ * Windows 不分大小寫、`/` 與 `\` 都可能出現。daemon 的 `packages/daemon/src/hostProcesses.ts` 用同一套規則。
+ */
+export function isSessionHostCommand(
+  command,
+  root,
+  { windows = process.platform === 'win32' } = {},
+) {
+  if (!root) return false;
+  const norm = (text) => (windows ? text.replaceAll('/', '\\').toLowerCase() : text);
+  const sep = windows ? '\\' : '/';
+  const base = norm(root).replace(/[\\/]+$/, '');
+  if (!base) return false;
+  const s = escapeRegExp(sep);
+  const pattern = new RegExp(
+    `^\\s*"?(?:[^"]*${s})?node(?:\\.exe)?"?\\s+"?${escapeRegExp(base + sep)}(?:[^"]*${s})?session-host${s}dist${s}main\\.mjs(?:"|\\s|$)`,
+  );
+  return pattern.test(norm(String(command ?? '')));
+}
+
+/** 這份安裝（root）所有 session host 程序的 pid（不限從哪個路徑跑），不含自己。 */
+export function sessionHostProcessIds(
+  list,
+  root,
+  { windows = process.platform === 'win32', self = process.pid } = {},
+) {
+  return list
+    .filter(({ pid, command }) => pid !== self && isSessionHostCommand(command, root, { windows }))
+    .map(({ pid }) => pid);
+}
+
+/**
+ * 不是從「現在的入口檔」跑的 session host（更早版本留下、從舊路徑跑的）。它們還開著同名 pipe 時新 host 開不起來、
+ * daemon 連到的是舊的（2026-11-20 Windows 事故）：安裝程式看到就要換 host。
+ */
+export function staleSessionHostIds(list, root, currentEntry, options = {}) {
+  const current = new Set(serviceProcessIds(list, currentEntry, options));
+  return sessionHostProcessIds(list, root, options).filter((pid) => !current.has(pid));
+}

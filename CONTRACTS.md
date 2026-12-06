@@ -728,7 +728,7 @@ NDJSON，一行一則，上限 16 MB。`SESSION_HOST_PROTOCOL = 2`（2026-11-12 
 
 - **連上**＝host 模式。
 - **確定沒有 host**（socket 不存在或連線被拒；有 `AGENT_BOARD_SESSION_HOST_SERVICE` 時先叫服務管理程式拉起——macOS `launchctl kickstart gui/<uid>/<label>`、Linux `systemctl --user start`、Windows `schtasks /Run`——最多等 5 秒還是沒有）→ **舊模式**（daemon 自己開 PTY，行為同 §3.2），上一輪的 session 照舊 `--resume`。
-- **host 可能還活著但不能用**（協定不相容、token 不符或 host 證明不了自己、逾時，或 `off` 但 host 還在跑）→ 新的 session 用舊模式開（**絕不能因此開不了 session**），但**上一輪的 session 不自動重開**（同一個對話不能有兩個 agent）：它們留在本機清單，hello 回報 `status: 'error'`、`endedAt: null`、`statusDetail` 寫原因（例如「舊的 session host 還在跑（協定不相容）…重新安裝並加 --restart-session-host」）。`off` 而且連得上 host 時只擋還在 host 裡的。使用者在網頁上停止它才從清單移除；下次 daemon 啟動會重新判斷。
+- **host 可能還活著但不能用**（協定不相容、token 不符或 host 證明不了自己、逾時，或 `off` 但 host 還在跑）→ 新的 session 用舊模式開（**絕不能因此開不了 session**），但**上一輪的 session 不自動重開**（同一個對話不能有兩個 agent）：它們留在本機清單，hello 回報 `status: 'error'`、`endedAt: null`、`statusDetail` 寫原因（例如「舊的 session host 還在跑（協定不相容）…重新安裝並加 --restart-session-host」）。`off` 而且連得上 host 時只擋還在 host 裡的。使用者在網頁上停止它才從清單移除；下次 daemon 啟動會重新判斷。Windows 另有自動收掉舊 host 的保守規則（§20.9）。
 
 另外，快照記著 agent 的 pid 與啟動時間：任何模式要 `--resume` 重開前，pid 還在而且啟動時間對得上（誤差 15 秒內；讀不到啟動時間時當成還在）就不重開，同樣標成錯誤（`daemon/src/processCheck.ts`）。啟動時間：Mac／Linux `ps -o pid=,lstart= -p a,b,c`；Windows（N2，2026-11-12）用絕對路徑 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive` 跑 `Get-Process -Id a,b,c` 取 UTC 的 `o` 格式，逾時 10 秒、只認含時區的 ISO 8601，失敗當成還在；讀到的值快取 60 秒。**非同步、一次查完所有 pid**（審查 W1：daemon 重啟時逐一同步開 PowerShell 會卡住 event loop 數十秒，hook 等不到 `auth.proof`、hub 心跳停）：`agentsStillRunning`（`execFile`、`windowsHide`），`resumeEach` 與舊模式清 MCP 檔前各查一次。沒有改成由 host 回報啟動時間：用到這個檢查的情況（確定沒有 host、host 不能用、網頁停止被擋住的 session）都拿不到 host 的清單。安裝程式判斷「session 還在工作」（`busySessions`，§20.5）用同一套規則、同樣一次查完（`scripts/lib/process-start.mjs`，同步）。
 
@@ -803,7 +803,7 @@ NDJSON，一行一則，上限 16 MB。`SESSION_HOST_PROTOCOL = 2`（2026-11-12 
 - **install.ps1**：建議 `pwsh -NoProfile -ExecutionPolicy Bypass -File <解開的資料夾>\agent-board\scripts\install.ps1 daemon --hub … --code … --name …`；找不到 git 只提醒不中止（worktree、repo 狀態、Claude Code 的 Bash 工具要它）。README 有完整步驟（下載、驗 SHA256、tar 解壓、配對、schtasks 確認、實測、最後在面板允許自動更新）。
 - **CI**：`ci.yml` 的 `windows` job（push 到 main、PR、手動）與 `release.yml` 的 Windows 建置跑同一組：protocol、web、session-host、hook 全部，daemon 的 processCheck／hookServer／codex，安裝的 `windows-paths`（junction、檔案鎖住時的清理、cmd.exe 跑 hook 包裝，只在 Windows 跑）、`process-start`（真的 PowerShell）、`service-templates`。跑不了的測試 `skipIf(win32)` 並寫原因（daemon 整套的假 claude／hook 是 sh 腳本；Unix 檔案權限；ConPTY 沒有 SIGWINCH）；測試用的假 daemon／假 host 在 Windows 改用 pipe。
 - **自動更新**：win-x64 照舊預設不發，owner 對單一機器打開（§21.3）。
-- **停服務（2026-11-17，修 Windows 筆電 0.1.7→0.1.12 五次自動更新都 `health_timeout`）**：工作的動作是 `conhost.exe --headless cmd.exe /c run-<角色>.cmd`，`schtasks /End` 只結束工作排程器自己啟動的程序，cmd 底下的 node 還活著（推論見 §21.7）。舊版安裝程式停服務只下 `/End`：舊 daemon 繼續跑、拿著 `daemon.lock`，`/Run` 開的新 daemon 一啟動就「已有 daemon 在使用」結束；回滾的舊版也一樣，所以是 `rollback_failed`（「舊版也沒通過健康檢查」），而一直沒停的舊 daemon 照常在線。修法（`scripts/installer.mjs` 的 `stopWindowsService`／`startWindowsTask`、`scripts/lib/service-processes.mjs`）：`/End` 之後用 PowerShell `Get-CimInstance Win32_Process` 找指令列含服務入口檔（`…\current\daemon\dist\index.mjs`、`…\current\hub\dist\main.mjs`、`…\session-host\dist\main.mjs`）的程序，2 秒內沒自己結束就直接結束（hub、daemon 只結束那一個程序——daemon 的子孫裡有正在跑安裝程式的更新程式；session host 用 `taskkill /T /F` 連 agent 一起，同 Mac 停 host），10 秒內還在就算停不了（換 host 前是中止安裝、什麼都沒改；重啟時回報服務沒起來）。`/Run` 之後 15 秒內要看得到服務程序（沒配對的 daemon 不檢查），看不到就 `/End`＋`/Run` 再一次（IgnoreNew 會默默略過 `/Run`），還是沒有就回報沒起來（更新程式記 `install_failed` 並回滾）。不重啟時服務已經在跑就不 `/Run`（工作排程器以為工作已結束時會開第二個）。強制結束的 daemon 來不及存快照，等同崩潰後重啟（§20.3 的接回照常）。
+- **停服務（2026-11-17，修 Windows 筆電 0.1.7→0.1.12 五次自動更新都 `health_timeout`）**：工作的動作是 `conhost.exe --headless cmd.exe /c run-<角色>.cmd`，`schtasks /End` 只結束工作排程器自己啟動的程序，cmd 底下的 node 還活著（推論見 §21.7）。舊版安裝程式停服務只下 `/End`：舊 daemon 繼續跑、拿著 `daemon.lock`，`/Run` 開的新 daemon 一啟動就「已有 daemon 在使用」結束；回滾的舊版也一樣，所以是 `rollback_failed`（「舊版也沒通過健康檢查」），而一直沒停的舊 daemon 照常在線。修法（`scripts/installer.mjs` 的 `stopWindowsService`／`startWindowsTask`、`scripts/lib/service-processes.mjs`）：`/End` 之後用 PowerShell `Get-CimInstance Win32_Process` 找指令列含服務入口檔（`…\current\daemon\dist\index.mjs`、`…\current\hub\dist\main.mjs`、`…\session-host\dist\main.mjs`）的程序，2 秒內沒自己結束就直接結束（hub、daemon 只結束那一個程序——daemon 的子孫裡有正在跑安裝程式的更新程式；session host 用 `taskkill /T /F` 連 agent 一起，同 Mac 停 host），10 秒內還在就算停不了（換 host 前是中止安裝、什麼都沒改；重啟時回報服務沒起來）。`/Run` 之後 15 秒內要看得到服務程序（沒配對的 daemon 不檢查），看不到就 `/End`＋`/Run` 再一次（IgnoreNew 會默默略過 `/Run`），還是沒有就回報沒起來（更新程式記 `install_failed` 並回滾）。不重啟時服務已經在跑就不 `/Run`（工作排程器以為工作已結束時會開第二個）。強制結束的 daemon 來不及存快照，等同崩潰後重啟（§20.3 的接回照常）。**2026-12-06 補**：session host 不限目前路徑，收這份安裝所有的 host（含更早版本從舊路徑跑的），見 §20.9。
 - **未驗證**：以上全部沒在 Windows 實機跑過。Windows CI（`ci.yml` 的 windows job）加了 `service-processes`（真的 Get-CimInstance）、`windows-update`（真的工作排程器跑安裝、自動更新、回滾、換 host、解除安裝；只在設了 `AGENT_BOARD_TEST_REAL_SCHTASKS=1` 時跑，會動到目前使用者的 `AgentBoard-*` 排程工作）與診斷 `scripts/windows-schtasks-probe.mjs`（印出 `/End` 之後 node 還在不在），**還沒在 CI 上實際跑過**（分支要 push 才能跑）。
 
 ### 20.8 輸入失效的防護、偵測與重啟（事故 9，2026-11-17）
@@ -833,9 +833,10 @@ NDJSON，一行一則，上限 16 MB。`SESSION_HOST_PROTOCOL = 2`（2026-11-12 
 **回報與面板（protocol `SessionHostState`）**
 
 - daemon hello 帶 `sessionHost: { mode, inputSuspect, canRestart }`，變了送 `sessionHost.status`。mode：`host`／`legacy`（連不上 host，daemon 自己開 PTY）／`unusable`（協定不相容、token 不符）／`off`。`canRestart`：有服務名稱而且是 macOS／Linux。新功能旗標 `sessionHost.restart`。
+  - `canRestart`（2026-12-06 起）：有服務名稱（只收 `[\w.-]+`）而且 mode 不是 off，加上 macOS／Linux，或 Windows 而且有安裝根目錄（`AGENT_BOARD_INSTALL_ROOT`，安裝程式寫進服務設定；沒有就找不到 host 的程序）。舊版 Windows daemon 照舊回 false，hub 照舊 409 `restart_unsupported`，hub 與網頁不用改。
 - hub：`MachineRelease.sessionHost`（離線為 null）、`sessionHostRestartSupported`；收到 `session_host_input_stuck` 推播 `{ kind: 'host_input_stuck', machineId, machine, at }`（同一台一小時一次，和 audit `machine.alert` 同一個節流）。
 - `POST /api/machines/:id/session-host/restart`（owner，body `{ confirm: true }`）：沒 confirm 400 `confirm_required`；離線 409 `machine_offline`；舊 daemon 409 `daemon_too_old`；mode off 409 `session_host_off`；`canRestart` false 409 `restart_unsupported`。服務名稱（`AGENT_BOARD_SESSION_HOST_SERVICE`）只收 `[\w.-]+`，不合格式當成沒設定。audit `machine.sessionHostRestart`，送 `sessionHost.restart`。
-- daemon 收到：macOS `launchctl kickstart -k gui/<uid>/<服務>`、Linux `systemctl --user restart <服務>`。host 先結束所有 agent（送 shutdown），daemon 重連後用 --resume 接回。Windows 不做（`schtasks /End` 收不到 cmd 底下的 node，見事故 6）。舊模式下重啟：daemon 自己開的 agent 不受影響；指令跑完就以指數退避（最多 30 秒）試著切回 host，不等下一輪 30 秒。
+- daemon 收到：macOS `launchctl kickstart -k gui/<uid>/<服務>`、Linux `systemctl --user restart <服務>`。host 先結束所有 agent（送 shutdown），daemon 重連後用 --resume 接回。**Windows（2026-12-06 起）**：`schtasks /End` 收不到 cmd 底下的 node（事故 6），改由 daemon 找出這份安裝**所有**的 session host 程序（§20.9 的辨識規則）→ `taskkill /T /F` 結束（連同它養的 agent；Windows 沒有可以讓 node 好好收尾的訊號，所以 host 不會先送 shutdown，daemon 看到的是連線中斷，照 §20.3「host 連線中斷」接回）→ `schtasks /Run` → 最多等 15 秒看到新 host 的程序，看不到就 `/End`＋`/Run` 再一次（IgnoreNew 會默默略過 /Run）。結束不了、查不到程序清單就不重開、寫 log。原本是「不能用」（unusable）時，舊 host 連同它的 agent 都結束了，所以解除「不自動重開」、被擋住的 session 照一般規則 --resume（`resumeEach` 仍會用快照的 pid＋啟動時間再查一次，agent 還在就照樣擋）；Mac／Linux 從 unusable 重啟也走這條。舊模式下重啟：daemon 自己開的 agent 不受影響；指令跑完就以指數退避（最多 30 秒）試著切回 host，不等下一輪 30 秒。
 - 機器頁：可疑（紅）／舊模式、不能用（琥珀）時顯示說明與「重啟 session host」；確認文字講明該機所有 agent 會結束一次、之後 --resume 接回；這台有 RUN／PERM／PLAN 的 session 時加一行提醒。舊 daemon 或不能重啟時改成說明文字。
 
 **重連（daemon `connectSessionHost`）**
@@ -847,6 +848,35 @@ NDJSON，一行一則，上限 16 MB。`SESSION_HOST_PROTOCOL = 2`（2026-11-12 
 
 - 新 session 的 `terminal.subscribe` 比 daemon 登記早到（建立中）：daemon 先記著，開好再訂（期間取消訂閱就不訂），不再記「找不到 session」。
 - 終端機快照補上滑鼠編碼（`?1006h`／`?1016h`；@xterm/addon-serialize 不輸出），網頁 reset 後不再退回 X10 滑鼠碼（`daemon/src/terminalModes.ts`；依賴 xterm 內部欄位，讀不到時退回舊行為）。
+
+### 20.9 舊 session host 收不乾淨（事故 6 後續，2026-11-20 Windows 事故；2026-12-06 修）
+
+事故：一台 Windows 上舊的 session host 一直占著 named pipe，daemon 連上去得到「session host 的回覆格式不對」，判定 host 不能用（unusable）、新 session 退回舊模式，被擋住的 session 停也停不掉；手動把所有 `session-host\dist\main.mjs` 的 node 程序 Stop-Process、再 `schtasks /Run` session host 與 daemon 才好。**推測根因（未在實機驗證）**：安裝程式停 host 只找「目前路徑」（`<安裝根目錄>\session-host\dist\main.mjs`）的 node；更早版本從別的路徑（`current\`、`releases\<版本>\`，0.1.1 以前 host 從 app 資料夾跑）啟動的 host 收不到，一直占著 pipe，新 host 開不起來（同名 pipe 已開、證明不了自己 → exit 1，§20.1），之後協定沒變的更新也不會再換 host。
+
+**辨識規則（共用）**：`scripts/lib/service-processes.mjs` 的 `isSessionHostCommand` 與 `packages/daemon/src/hostProcesses.ts` 同一套（daemon 的測試會拿同一組指令列比對兩邊）。程序清單用 System32 的 `powershell.exe -NoProfile -NonInteractive` 跑 `Get-CimInstance Win32_Process`（UTF-8，只讀 pid、父 pid、指令列；不帶 PSModulePath，§20.7 的 pwsh 7 問題）。**三個條件都成立才算**：(1) 執行檔的檔名是 `node`／`node.exe`（cmd.exe、conhost.exe、claude 都不算）；(2) 緊接在後的第一個參數以**這份安裝的根目錄**開頭；(3) 那個參數以 `session-host\dist\main.mjs` 結尾、中間沒有引號（`session-host.new` 等暫存資料夾、`daemon\dist\index.mjs`、開發用的 repo、另一份安裝 `agent-board-dev` 都不算）。Windows 不分大小寫、`/` 與 `\` 都認；Mac／Linux 分大小寫（測試用 `ps`）。結束用 `taskkill /PID <pid> /T /F`（連 agent 一起，同 Mac 停 host）。
+
+**安裝程式**（`scripts/installer.mjs`）：
+
+- Windows 停 session host（換 host、`--restart-session-host`、解除安裝、修復）收**這份安裝所有**的 host，不限目前路徑（`windowsServicePids(SESSION_HOST)` 改用 `sessionHostProcessIds(list, 安裝根目錄)`）；「/Run 之後有沒有起來」也用同一個規則。
+- 協定沒變、沒加旗標時，Windows 若看到不是從目前入口檔跑的 host（`staleSessionHostIds`，舊路徑留下的）也算「需要重啟」：照 §20.5 的規則，有 RUN／PERM／PLAN／starting 的 session 就中止（結束碼 75，更新程式記成延後），訊息寫「還有從舊路徑跑的 session host（pid …）」。
+
+**daemon 自動收掉（`Daemon.cleanUpUnusableHost`，只在 Windows）**：`connectSessionHost` 判定 host 在但不能用時（`protocol_mismatch`、`unauthorized`、`bad_reply`、`timeout`），依序檢查，任何一項不過就不動、寫 log，照舊走 §20.3 的 unusable：
+
+1. 有 `hostProcesses`（Windows 而且有 `AGENT_BOARD_INSTALL_ROOT`）、有服務名稱、不是 off。
+2. 節流：`<dataDir>/session-host-cleanup.json`（600，只記時間）——兩次至少隔 10 分鐘、24 小時最多 3 次，daemon 重啟也算；記不下來就不做（避免反覆重啟的迴圈）。
+3. 查得到程序清單，而且找得到這份安裝的 host 程序（找不到＝pipe 可能被別的程式占，不動；§20.3 的 `session_host_unauthorized` 警示照送）。
+4. **沒有 agent 掛在上面**：每個 host 都沒有子程序（Windows 上 host 養的 agent 與 ConPTY 的 conhost 是它的子程序），而且快照記的 agent（pid＋啟動時間）都不在了。例外：`timeout` 時再給 10 秒握手還是逾時＝host 本身已無法回應，不看這一項。
+5. 先記一筆節流紀錄，再照面板重啟的 Windows 做法（§20.8）收掉所有 host、`/Run`、等程序出現；成功後再連一次（最多 15 秒），連上就是 host 模式、上一輪的 session 照 §20.3 第 4 點 --resume；還是不能用就照舊 unusable。
+
+- 有 agent 掛著而不自動收時，log 寫明原因與做法：等 session 停下後在機器頁按「重啟 session host」（§20.8，Windows 現在支援），或重新安裝並加 `--restart-session-host`。
+- Mac／Linux 不自動收（沒有遇過；launchd／systemd 停得掉服務本身）。
+
+**風險／未驗證**：
+
+- **Windows 未實測**（本機是 Mac）：CIM 的指令列格式、`taskkill /T` 會不會連帶 ConPTY 的 conhost、`/Run` 後的時序都只在單元測試用替身驗證；Windows CI 跑 `hostProcesses.test.ts`（真的 PowerShell＋taskkill 找到並結束假的 host 程序、別的 node 不動）與 `service-processes.test.mjs`。
+- 誤殺：只認安裝根目錄底下 node 直接跑的 `session-host\dist\main.mjs`；同一個使用者另裝一份在不同根目錄的不受影響。父 pid 被重用時子程序數可能多算（＝更保守，不收）。
+- 自動收掉時被擋住的 session 的 agent 若其實還活著但不是 host 的子程序（例如 host 崩潰後留下的孤兒），第 4 點的快照檢查會擋下；快照沒有 pid 的（很舊的版本）查不到。
+- 面板重啟會結束該機所有 agent（同 Mac）；Windows 上 host 來不及送 shutdown，daemon 照「host 連線中斷」接回，期間最多等 30 秒。
 
 ## 21. 發版與自動更新（GM 2026-11-11）
 

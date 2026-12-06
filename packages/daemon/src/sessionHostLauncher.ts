@@ -32,9 +32,30 @@ export function launchSessionHost(service: string): Promise<boolean> {
 }
 
 /**
+ * Windows：結束工作排程器的工作（`schtasks /End`）。只用在「收掉 host 的 node 之後 /Run 沒起來」時再試一次：
+ * 工作設定 IgnoreNew，工作排程器以為上一次還在跑時會默默略過 /Run（同安裝程式，CONTRACTS §20.7）。
+ * 不是 Windows 回 false、什麼都不做。
+ */
+export function endSessionHostTask(
+  service: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  if (platform !== 'win32' || !/^[\w.-]+$/.test(service)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile(
+      'schtasks',
+      ['/End', '/TN', service],
+      { timeout: LAUNCH_TIMEOUT_MS, windowsHide: true },
+      (error) => resolve(!error),
+    );
+  });
+}
+
+/**
  * 重啟 session host 的指令（機器面板「重啟 session host」，CONTRACTS §20.8）。host 會先把養著的 agent 全部結束
- * （送 shutdown 給 daemon），再由服務管理程式重開。只支援 macOS（launchctl kickstart -k）與 Linux（systemctl restart）：
- * Windows 的 schtasks /End 收不到 cmd 底下的 node（事故 6），不在這裡做。不支援回 null。
+ * （送 shutdown 給 daemon），再由服務管理程式重開。這裡只有 macOS（launchctl kickstart -k）與 Linux（systemctl restart）：
+ * Windows 的 schtasks /End 收不到 cmd 底下的 node（事故 6），改由 daemon 找出 host 的 node 程序結束後 /Run
+ * （`hostProcesses.ts`、`Daemon.restartHostByProcesses`）。不支援回 null。
  */
 export function restartCommand(
   service: string,

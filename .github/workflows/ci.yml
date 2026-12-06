@@ -42,7 +42,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       - run: pnpm --filter @agent-board/protocol --filter @agent-board/web --filter @agent-board/session-host --filter @agent-board/hook test --retry=2 --testTimeout=20000
-      - run: pnpm --filter @agent-board/daemon exec vitest run --retry=2 --testTimeout=20000 src/processCheck.test.ts src/hookServer.test.ts src/codex.test.ts src/releaseDownload.test.ts
+      - run: pnpm --filter @agent-board/daemon exec vitest run --retry=2 --testTimeout=20000 src/processCheck.test.ts src/hostProcesses.test.ts src/hookServer.test.ts src/codex.test.ts src/releaseDownload.test.ts
       - run: node --test scripts/windows-paths.test.mjs scripts/process-start.test.mjs scripts/service-processes.test.mjs scripts/service-templates.test.mjs
       # 自動更新走真的工作排程器（CONTRACTS §21.7）：裝假的 daemon／session host 成排程工作、由 daemon 啟動更新程式、
       # 換版、回滾、換 host、解除安裝。會建立並刪掉這個使用者的 AgentBoard-* 排程工作，只在 CI 跑。
