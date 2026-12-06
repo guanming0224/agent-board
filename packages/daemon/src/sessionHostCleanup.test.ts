@@ -53,8 +53,12 @@ async function closeOldHost(): Promise<void> {
   if (server) await new Promise((resolve) => server.close(resolve));
 }
 
-/** 工作排程器 /Run 的替身：開新的（真的）host。 */
+/**
+ * 工作排程器 /Run 的替身：開新的（真的）host。已經有 host 在跑就什麼都不做（像 IgnoreNew；面板重啟時 daemon 自己
+ * /Run、重連流程看到 host 不在也 /Run，兩次都會到這裡）。
+ */
 async function launchNewHost(): Promise<boolean> {
+  if (host) return true;
   host = new SessionHostServer({ dataDir: h.dataDir, log: quiet, version: 'test-host-new' });
   await host.start();
   return true;
