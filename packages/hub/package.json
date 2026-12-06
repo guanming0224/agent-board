@@ -19,7 +19,7 @@
     "@agent-board/protocol": "workspace:*",
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^10.1.8",
-    "argon2": "^0.45.1",
+    "argon2": "^0.45.2",
     "better-sqlite3": "^13.0.3",
     "fastify": "^5.12.7",
     "web-push": "^3.6.7",
