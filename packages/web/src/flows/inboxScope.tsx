@@ -49,13 +49,18 @@ export function useZoneOf(): (ref: {
 }
 
 /** 解析使用者的選擇：指定的分頁被刪了就回到目前分頁；只有一個分頁時一律全部。 */
-export function useInboxScope(choice: ScopeChoice): {
+export function useInboxScope(
+  choice: ScopeChoice,
+  /** 哪個算「目前」（預設目前畫布的分頁）。 */
+  currentProp?: string,
+): {
   zoneId: string | null;
   inScope: InScope;
   multi: boolean;
 } {
   const zones = useZones();
-  const current = useCurrentZoneId();
+  const canvasZone = useCurrentZoneId();
+  const current = currentProp ?? canvasZone;
   const zoneOf = useZoneOf();
   const multi = zones.length > 1;
   const zoneId = !multi
@@ -76,21 +81,28 @@ export function useInboxScope(choice: ScopeChoice): {
 }
 
 /**
- * 分頁標籤列：目前畫布所在的分頁排第一（標「目前」），其他照頂部列的順序；最後「全部分頁」。
- * counts：每個分頁的數量（等你處理頁是等你的數量，動態頁是未讀數）。
+ * 分頁標籤列：「目前」的分頁排第一（標「目前」），其他照頂部列的順序；最後「全部分頁」。
+ * counts：每個分頁的數量（等你處理頁是等你的數量，動態頁是未讀數，展開頁是 session 數）。
+ * current：哪個算「目前」（預設目前畫布的分頁；展開頁給正在看的 session 所在分頁）。
+ * 收件匣與展開頁（§31）共用；testId 前綴分開。
  */
 export function InboxZoneBar({
   zoneId,
   counts,
   onPick,
+  current: currentProp,
+  testIdPrefix = 'inbox-zone',
 }: {
   zoneId: string | null;
   counts: ReadonlyMap<string, number>;
   onPick: (choice: ScopeChoice) => void;
+  current?: string;
+  testIdPrefix?: string;
 }) {
   const t = useT();
   const zones = useZones();
-  const current = useCurrentZoneId();
+  const canvasZone = useCurrentZoneId();
+  const current = currentProp ?? canvasZone;
   if (zones.length < 2) return null;
   const ordered = [
     ...zones.filter((z) => z.id === current),
@@ -108,7 +120,7 @@ export function InboxZoneBar({
             className={`sm inbox-zone${n === 0 ? ' is-empty' : ''}`}
             aria-pressed={zoneId === zone.id}
             onClick={() => onPick(zone.id === current ? null : zone.id)}
-            data-testid={`inbox-zone-${zone.id}`}
+            data-testid={`${testIdPrefix}-${zone.id}`}
           >
             <span className="name">{zone.name}</span>
             {zone.id === current && <span className="here">{t('flows.inbox.zones.current')}</span>}
@@ -121,7 +133,7 @@ export function InboxZoneBar({
         className="sm inbox-zone all"
         aria-pressed={zoneId === null}
         onClick={() => onPick(ALL_ZONES)}
-        data-testid="inbox-zone-all"
+        data-testid={`${testIdPrefix}-all`}
       >
         <span className="name">{t('flows.inbox.zones.all')}</span>
         <span className="count num">{total}</span>

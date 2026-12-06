@@ -597,3 +597,34 @@ test('收件匣只有一個分頁時不出現分頁標籤列，等你處理照�
   await expect(page.getByTestId('queue-s-auth')).toBeVisible();
   await expect(page.getByTestId('queue-s-ml')).toBeVisible();
 });
+
+test('展開頁的 session 清單（§31）：預設只列正在看的 session 所在分頁、依團隊分組；可切別頁或全部；換 session 跟著換分頁', async ({
+  page,
+}) => {
+  await page.goto('/#/canvas');
+  await addZone(page, 'B');
+  await tab(page, '主要').click();
+  const bId = (await tab(page, 'B').getAttribute('data-testid'))!.replace('zone-tab-', '');
+  await page.goto(`/#/team/${TEAM}`);
+  await page.getByTestId('team-zone-select').selectOption({ label: 'B' });
+  // 看主要的 s-ml：只列主要的，沒有團隊的放「單獨 session」。
+  await page.goto('/#/terminal/s-ml');
+  await expect(page.getByTestId('full-item-s-ml')).toBeVisible();
+  await expect(page.getByTestId('full-item-s-auth')).toHaveCount(0);
+  await expect(page.getByTestId('full-group-solo')).toContainText('單獨 session');
+  await expect(page.getByTestId('full-zone-main')).toHaveAttribute('aria-pressed', 'true');
+  // 切到 B：團隊一組，s-auth、s-tests 在裡面。
+  await page.getByTestId(`full-zone-${bId}`).click();
+  const group = page.getByTestId(`full-group-${TEAM}`);
+  await expect(group.getByTestId('full-item-s-auth')).toBeVisible();
+  await expect(group.getByTestId('full-item-s-tests')).toBeVisible();
+  await expect(page.getByTestId('full-item-s-ml')).toHaveCount(0);
+  // 全部：兩組都在。
+  await page.getByTestId('full-zone-all').click();
+  await expect(page.getByTestId('full-item-s-ml')).toBeVisible();
+  await expect(page.getByTestId('full-item-s-auth')).toBeVisible();
+  // 點 B 的 s-auth：清單跟著它的分頁（B 標「目前」、選中）。
+  await page.getByTestId('full-item-s-auth').click();
+  await expect(page.getByTestId(`full-zone-${bId}`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('full-item-s-ml')).toHaveCount(0);
+});

@@ -1737,7 +1737,7 @@
   color: var(--fg);
 }
 
-.flows .inbox-zones {
+.inbox-zones {
   display: flex;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
@@ -1746,7 +1746,7 @@
   scrollbar-width: thin;
 }
 
-.flows .inbox-zone {
+.inbox-zone {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -1754,16 +1754,27 @@
   white-space: nowrap;
 }
 
-.flows .inbox-zone .here {
+.inbox-zone .here {
   color: var(--muted);
   font-size: var(--fs-sm);
 }
 
-.flows .inbox-zone .count {
+/* 展開頁（§31）不在 .flows 裡，數字的底色自己給。 */
+.inbox-zone .count {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 20px;
   margin-left: var(--space-1);
+  padding: 0 var(--space-1h);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  line-height: 20px;
 }
 
-.flows .inbox-zone.is-empty:not([aria-pressed='true']) {
+.inbox-zone.is-empty:not([aria-pressed='true']) {
   color: var(--muted);
 }
 

@@ -128,8 +128,8 @@ input.cmd {
 .cmd-row:has(.upload-note) {
   flex-wrap: wrap;
 }
-/* 換行時輸入框仍和 📎 同一行（width: 100% 會把它擠到下一行） */
-.cmd-row:has(.upload-note) input.cmd {
+/* 換行時（傳檔訊息、對話框在等決定的說明）輸入框仍和 📎 同一行（width: 100% 會把它擠到下一行） */
+.cmd-row:is(:has(.upload-note), .blocked) input.cmd {
   flex: 1 1 0;
   width: auto;
 }

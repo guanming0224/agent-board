@@ -117,6 +117,8 @@ registerMessages('zh-TW', {
   'canvas.inbox.narrow': '收窄',
   'canvas.inbox.wideHint': '抽屜加寬到 760px，看 diff 比較清楚',
   'canvas.full.list': 'Session',
+  'canvas.full.solo': '單獨 session',
+  'canvas.full.zoneEmpty': '這個分頁沒有 session。',
   'canvas.full.side': '審核與交接',
   'canvas.full.missing': '找不到這個 session，可能已經封存或移除。回畫布看其他 session。',
   'canvas.full.handoff': '交接',
@@ -317,6 +319,8 @@ registerMessages('en', {
   'canvas.inbox.narrow': 'Narrow',
   'canvas.inbox.wideHint': 'Widen the drawer to 760px to read diffs',
   'canvas.full.list': 'Sessions',
+  'canvas.full.solo': 'Solo sessions',
+  'canvas.full.zoneEmpty': 'No sessions in this tab.',
   'canvas.full.side': 'Review and handoff',
   'canvas.full.missing':
     'This session was not found. It may have been archived or removed. Go back to the canvas to see the others.',

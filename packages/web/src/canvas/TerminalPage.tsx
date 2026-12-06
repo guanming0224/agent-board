@@ -2,17 +2,19 @@
 // 畫布在這頁是卸載的，同一個瀏覽器分頁裡每個 session 最多只有一個 TerminalView 在訂閱與送 resize。
 import { useEffect, useState } from 'react';
 import { HandoffTrigger } from '@agent-board/protocol';
-import type { HandoffRule, Session } from '@agent-board/protocol';
+import type { HandoffRule, Session, Team, TeamMember } from '@agent-board/protocol';
 import { SessionReviewCards } from '../flows';
 import { SessionGitInitPanel } from '../flows/SessionGitInit';
 import { SessionModelPanel } from '../flows/SessionModelPanel';
 import { useNotGitEvents } from '../flows/gitInitState';
+import { countByZone, InboxZoneBar, useInboxScope, type ScopeChoice } from '../flows/inboxScope';
 import { useMaskText } from '../security';
 import { useT } from '../shared/i18n';
 import { useBoard } from '../shared/store';
 import { ActionMessage, CostChip, useAction } from '../team/common';
 import { refreshTeams, useTeams, useTeamSync } from '../team/store';
 import { TerminalView } from '../terminal';
+import { useSessionZones } from '../zones';
 import {
   Age,
   AppHeader,
@@ -53,40 +55,96 @@ function backToCanvas(sessionId: string | null) {
   location.hash = '#/canvas';
 }
 
+/**
+ * 展開頁左邊的 session 清單（§31，GM 2026-12-06）：跟收件匣一樣依分頁看——預設只列正在看的 session
+ * 所在的分頁，上方分頁標籤帶 session 數、可切別頁或全部；清單依團隊分組（團隊名稱排序），最後是單獨的。
+ * 每組裡等你的排前面（順序和待處理清單相同），其他照畫布的順序。
+ */
 function SessionList({ currentId }: { currentId: string | null }) {
   const t = useT();
   const { sessions, approvals } = useBoard();
+  const teams = useTeams((s) => s.teams);
+  const members = useTeams((s) => s.members);
+  const zoneOf = useSessionZones();
+  const [choice, setChoice] = useState<ScopeChoice>(null);
   const visible = sessions.filter((s) => !s.archived);
-  // 等你的排前面，順序和待處理清單相同；其他照畫布的順序。
-  const queue = pendingQueue(visible, approvals);
+  const viewing = visible.find((s) => s.id === currentId);
+  const scope = useInboxScope(choice, viewing ? zoneOf(viewing) : undefined);
+  // 切到別的 session（網址變）時回到跟著它的分頁。
+  useEffect(() => setChoice(null), [currentId]);
+  const inZone = visible.filter((s) => scope.inScope({ sessionId: s.id }));
+  const counts = countByZone(visible, (s) => zoneOf(s));
+  const queue = pendingQueue(inZone, approvals);
   const queued = new Set(queue.map((s) => s.id));
-  const ordered = [...queue, ...visible.filter((s) => !queued.has(s.id))];
+  const ordered = [...queue, ...inZone.filter((s) => !queued.has(s.id))];
+  const groups = groupByTeam(ordered, teams, members);
   return (
     <nav className="xpand-list" aria-label={t('canvas.full.list')}>
       <button onClick={() => backToCanvas(currentId)} data-testid="full-back">
         ← {t('canvas.full.back')}
       </button>
-      <h3>{t('canvas.full.list')}</h3>
-      <ul>
-        {ordered.map((s) => (
-          <li key={s.id}>
-            <a
-              className={`xpand-item hands-host ${handsClass(s.permissionMode)}`}
-              href={terminalHash(s.id)}
-              aria-current={s.id === currentId ? 'page' : undefined}
-              data-testid={`full-item-${s.id}`}
-            >
-              <span className="head">
-                <Lamp status={s.status} detail={s.statusDetail} awaiting={s.awaiting} />
-                <Age session={s} />
-              </span>
-              <span className="title">{s.name}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      <InboxZoneBar
+        zoneId={scope.zoneId}
+        counts={counts}
+        onPick={setChoice}
+        current={viewing ? zoneOf(viewing) : undefined}
+        testIdPrefix="full-zone"
+      />
+      {groups.map((group) => (
+        <section
+          key={group.key}
+          className="xpand-group"
+          aria-labelledby={`full-group-${group.key}`}
+          data-testid={`full-group-${group.key}`}
+        >
+          <h3 id={`full-group-${group.key}`}>
+            {group.name ?? t('canvas.full.solo')}
+            <span className="n num">{group.sessions.length}</span>
+          </h3>
+          <ul>
+            {group.sessions.map((s) => (
+              <li key={s.id}>
+                <a
+                  className={`xpand-item hands-host ${handsClass(s.permissionMode)}`}
+                  href={terminalHash(s.id)}
+                  aria-current={s.id === currentId ? 'page' : undefined}
+                  data-testid={`full-item-${s.id}`}
+                >
+                  <span className="head">
+                    <Lamp status={s.status} detail={s.statusDetail} awaiting={s.awaiting} />
+                    <Age session={s} />
+                  </span>
+                  <span className="title">{s.name}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {groups.length === 0 && <p className="hint">{t('canvas.full.zoneEmpty')}</p>}
     </nav>
   );
+}
+
+/** 依團隊分組（同時在幾個團隊的算名稱排序第一個，和分頁歸屬同一套），團隊照名稱排，單獨的放最後。 */
+function groupByTeam(
+  ordered: readonly Session[],
+  teams: readonly Team[],
+  members: readonly TeamMember[],
+): { key: string; name: string | null; sessions: Session[] }[] {
+  const byName = [...teams].sort((a, b) => a.name.localeCompare(b.name));
+  const teamOf = (id: string) => {
+    const ids = new Set(members.filter((m) => m.sessionId === id).map((m) => m.teamId));
+    return byName.find((x) => ids.has(x.id)) ?? null;
+  };
+  const groups = new Map<string, { key: string; name: string | null; sessions: Session[] }>();
+  for (const team of byName) groups.set(team.id, { key: team.id, name: team.name, sessions: [] });
+  const solo = { key: 'solo', name: null, sessions: [] as Session[] };
+  for (const s of ordered) {
+    const team = teamOf(s.id);
+    (team ? groups.get(team.id)! : solo).sessions.push(s);
+  }
+  return [...groups.values(), solo].filter((g) => g.sessions.length > 0);
 }
 
 function HandoffBox({ session }: { session: Session }) {
