@@ -9,6 +9,12 @@ async function openInbox(page: Page) {
   await page.goto('/?demo=1#/inbox');
 }
 
+/** 團隊動態在收件匣的「動態」頁（§30）。 */
+async function openActivity(page: Page) {
+  await openInbox(page);
+  await page.getByTestId('inbox-tab-activity').click();
+}
+
 const waitingCount = (page: Page) =>
   page.evaluate(async () => {
     const path = '/src/shared/store.ts';
@@ -20,7 +26,7 @@ test.describe('團隊動態（桌面收件匣抽屜）', () => {
   test.use({ locale: 'zh-TW', viewport: { width: 1280, height: 900 } });
 
   test('列出隊長新增的成員與理由；在畫布上看、標已讀、清除', async ({ page }) => {
-    await openInbox(page);
+    await openActivity(page);
     const drawer = page.getByTestId('inbox-drawer');
     const section = drawer.getByTestId('team-activity');
     await expect(section).toBeVisible();
@@ -49,7 +55,7 @@ test.describe('團隊動態（桌面收件匣抽屜）', () => {
   });
 
   test('全部標已讀、全部清除；超過 5 筆收合', async ({ page }) => {
-    await openInbox(page);
+    await openActivity(page);
     // 多塞幾筆（模擬 hub 推 team.activity）。
     await page.evaluate(async () => {
       const path = '/src/shared/store.ts';
@@ -83,7 +89,7 @@ test.describe('團隊動態（手機收件匣）', () => {
   test.use({ locale: 'zh-TW', viewport: { width: 375, height: 760 }, hasTouch: true });
 
   test('手機也看得到、可以標已讀與清除；沒有「在畫布上看」；不撐出水平捲軸', async ({ page }) => {
-    await openInbox(page);
+    await openActivity(page);
     const section = page.getByTestId('team-activity');
     await expect(section).toBeVisible();
     await expect(section.getByTestId(ROW).locator('.activity-text')).toHaveText(
@@ -105,7 +111,7 @@ test.describe('Team activity (English)', () => {
   test.use({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
 
   test('English labels', async ({ page }) => {
-    await openInbox(page);
+    await openActivity(page);
     const section = page.getByTestId('inbox-drawer').getByTestId('team-activity');
     await expect(section.locator('h2')).toContainText('Team activity');
     await expect(section.getByTestId(ROW).locator('.activity-text')).toHaveText(
@@ -161,7 +167,8 @@ test.describe('加開申請（桌面收件匣抽屜）', () => {
   }) => {
     await openInbox(page);
     const drawer = page.getByTestId('inbox-drawer');
-    await expect(drawer.getByTestId('team-activity')).toBeVisible();
+    // 團隊動態在「動態」頁，「等你處理」頁看不到（§30）。
+    await expect(drawer.getByTestId('team-activity')).toHaveCount(0);
     await expect(drawer.getByTestId('staff-requests')).toHaveCount(0);
     await addRequest(page);
     const section = drawer.getByTestId('staff-requests');
@@ -188,6 +195,7 @@ test.describe('加開申請（桌面收件匣抽屜）', () => {
     await approve.click();
     await expect(section.getByTestId(`staff-request-${REQUEST_ID}`)).toHaveCount(0);
     await expect(section).toContainText('已同意，開好 Parser-QA。');
+    await page.getByTestId('inbox-tab-activity').click();
     const activity = drawer.getByTestId('team-activity');
     await expect(
       activity.locator('.activity-row[data-kind="staff_approved"] .activity-text'),
@@ -246,6 +254,7 @@ test.describe('加開申請（桌面收件匣抽屜）', () => {
     );
     await row.getByTestId(`staff-request-reject-${REQUEST_ID}`).click();
     await expect(drawer.getByTestId('staff-requests')).toContainText('已拒絕，會通知隊長。');
+    await page.getByTestId('inbox-tab-activity').click();
     await expect(
       drawer
         .getByTestId('team-activity')

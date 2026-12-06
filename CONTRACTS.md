@@ -1611,3 +1611,14 @@ GM 需求：在面板上把文件、圖片、資料丟給 agent 看，操作要�
 - Windows：路徑含 `\` 時 Claude Code 是否同樣把貼上的圖片路徑變成 `[Image #N]`（只在 macOS 實測）；資料夾路徑含空白時單引號在 Windows 版 Claude Code 的解讀。
 - iOS Safari 選檔與貼上截圖（只在桌面 Chromium／WebKit 測）。
 - Codex 收到貼上的圖片路徑會不會當圖片（Codex 只貼路徑，第一版不保證）。
+
+## 30. 收件匣依分頁看、分「等你處理／動態」兩頁（GM 2026-12-06）
+
+GM：收件匣把所有分頁（工作區，§13）的東西混在一起，對話一多就亂。GM 選：預設只看目前分頁；告知類移到第二頁。只改網頁，hub、daemon、protocol 不變；頁首「等你 N」與分頁上的等你數照舊是全域／各自的。
+
+- **兩頁**（桌機抽屜 `flows/InboxBoard.tsx`、手機 `flows/InboxPage.tsx` 一樣）：標題下 `role="tablist"`。「等你處理 N」（testid `inbox-tab-waiting`）：等你的 session、加開申請、交叉審查（有要 GM 動手的）。「動態 N」（`inbox-tab-activity`，N＝範圍內未讀）：團隊動態與加開申請的結果（`TeamActivitySection`）、最近的決定（`DecisionHistory`）；範圍內沒有未讀時寫「這裡沒有新的動態」（`inbox-activity-none`）。每次打開預設「等你處理」；網址 `#/inbox/<sessionId>`（推播）一律切回「等你處理」。
+- **分頁標籤列**（`flows/inboxScope.tsx` `InboxZoneBar`，只有兩個以上分頁才出現）：目前畫布所在的分頁排第一、標「目前」，其他照頂部列順序，最後「全部分頁」（`inbox-zone-all`）；每顆帶數量（等你處理頁＝等你的數量，動態頁＝未讀數），選中用 `aria-pressed`；放不下就橫向捲。預設跟著目前畫布的分頁；在收件匣點別的分頁**不切換畫布**；選的分頁被刪了回到目前分頁。換分頁時清掉團隊／機器篩選，團隊下拉只列範圍內的團隊。
+- **歸屬**：session 跟畫布同一套規則（`zoneOfSession`：是團隊成員跟著團隊，否則自己的 `zoneId`）；團隊動態、加開申請看 `teamId` 的團隊所在分頁；交叉審查看 `teamId`，沒有就看 `target.sessionId`；最近的決定看 `sessionId`。找不到歸屬（session 已不存在、沒有團隊）的照列。範圍用 React context（`InboxScopeProvider`／`useInScope`）傳給各區塊，收件匣以外用到這些區塊時沒有 provider＝全部。
+- **提示**：看的是某個分頁、而別的分頁還有等你的：清單上方「其他分頁還有 N 個在等你。看全部分頁」（`inbox-elsewhere`）。推播連結指到別的分頁的 session：自動切到那個分頁（不動畫布）並展開。
+- **批次動作只動列出來的**：只看某個分頁時，團隊動態的「全部標已讀／全部清除」帶列出來的 id（`readTeamActivity(ids)` 等，既有 API）；看全部時照舊不帶 id。
+- 測試：`e2e/workspaces.spec.ts`（team config）兩則新的＋改一則原本「收件匣全域」的。

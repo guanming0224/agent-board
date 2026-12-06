@@ -8,6 +8,7 @@ import { useMaskText } from '../security';
 import { useLocale, useT } from '../shared/i18n';
 import { useBoard } from '../shared/store';
 import { errorText, Msg, type Note } from './common';
+import { useInScope } from './inboxScope';
 
 function RequestRow({
   request,
@@ -134,7 +135,10 @@ export function StaffRequestsSection({ owner }: { owner: boolean }) {
   const t = useT();
   const backend = useBoard((s) => s.backend);
   const connected = useBoard((s) => s.connected);
-  const items = useBoard((s) => s.staffRequests) ?? [];
+  const inScope = useInScope();
+  const items = (useBoard((s) => s.staffRequests) ?? []).filter((r) =>
+    inScope({ teamId: r.teamId, sessionId: r.leadSessionId }),
+  );
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   if (items.length === 0 && note === null) return null;

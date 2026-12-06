@@ -1704,6 +1704,77 @@
   font-weight: 650;
 }
 
+/*
+ * 收件匣兩頁（§30）：等你處理／動態，樣式同頁首的 .tabs（底線標目前那頁）。
+ * 下面一排分頁標籤：按下用全站的 aria-pressed 樣式；放不下就橫向捲，不換行（分頁多時不會把清單擠下去）。
+ */
+.flows .inbox-tabs {
+  display: flex;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.flows .inbox-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.flows .inbox-tab:hover:not(:disabled) {
+  background: none;
+  color: var(--fg);
+}
+
+.flows .inbox-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+}
+
+.flows .inbox-zones {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding-bottom: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.flows .inbox-zone {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.flows .inbox-zone .here {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.flows .inbox-zone .count {
+  margin-left: var(--space-1);
+}
+
+.flows .inbox-zone.is-empty:not([aria-pressed='true']) {
+  color: var(--muted);
+}
+
+.flows .inbox-elsewhere .link {
+  margin-left: var(--space-1);
+}
+
+.flows .inbox-activity {
+  margin-top: var(--space-3);
+}
+
 .flows.inbox .triage-tools {
   display: flex;
   flex-wrap: wrap;

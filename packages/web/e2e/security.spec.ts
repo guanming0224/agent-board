@@ -218,6 +218,7 @@ test.describe('遮蔽模式：畫面', () => {
     await page.evaluate(() => {
       location.hash = '#/inbox';
     });
+    await page.getByTestId('inbox-tab-activity').click();
     const row = page.getByTestId('team-activity-activity-demo-1');
     await expect(row.locator('.activity-reason')).toContainText('Needs');
     await expect(page.locator('body')).not.toContainText(DEMO_BODY);

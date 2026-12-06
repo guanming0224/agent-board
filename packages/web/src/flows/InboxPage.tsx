@@ -44,6 +44,15 @@ import { StaffRequestsSection } from './StaffRequests';
 import { ReviewInboxSection } from '../review/ReviewInbox';
 import { summarizeTool } from './toolView';
 import { isFault, workItems, type WorkItem } from './workItems';
+import {
+  ALL_ZONES,
+  countByZone,
+  InboxScopeProvider,
+  InboxZoneBar,
+  useInboxScope,
+  useZoneOf,
+  type ScopeChoice,
+} from './inboxScope';
 
 interface ItemContext {
   machines: Machine[];
@@ -339,7 +348,34 @@ export function InboxPage() {
   const me = useCurrentUser();
   const target = useTargetSession();
   const now = useNow();
-  const items = workItems(board);
+  const allItems = workItems(board);
+  // 依分頁看、兩頁（§30，同桌機抽屜）：預設只看目前分頁；告知類放「動態」頁。
+  const [tab, setTab] = useState<'waiting' | 'activity'>('waiting');
+  const [scopeChoice, setScopeChoice] = useState<ScopeChoice>(null);
+  const scope = useInboxScope(scopeChoice);
+  const zoneOf = useZoneOf();
+  const itemSession = (item: WorkItem) => item.approval?.sessionId ?? item.session?.id ?? null;
+  const items = allItems.filter((item) => scope.inScope({ sessionId: itemSession(item) }));
+  const elsewhere = allItems.length - items.length;
+  const unreadActivity = [...(board.teamActivity ?? []), ...(board.staffActivity ?? [])].filter(
+    (a) => !a.read,
+  );
+  const unreadInScope = unreadActivity.filter((a) =>
+    scope.inScope({ teamId: a.teamId, sessionId: a.leadSessionId }),
+  ).length;
+  const counts =
+    tab === 'waiting'
+      ? countByZone(allItems, (item) => zoneOf({ sessionId: itemSession(item) }))
+      : countByZone(unreadActivity, (a) =>
+          zoneOf({ teamId: a.teamId, sessionId: a.leadSessionId }),
+        );
+  // 推播指到別的分頁的那一項：切到那個分頁看。
+  useEffect(() => {
+    if (!target) return;
+    setTab('waiting');
+    const zone = zoneOf({ sessionId: target });
+    if (zone !== null && !scope.inScope({ sessionId: target })) setScopeChoice(zone);
+  }, [target]);
   // 推播只帶 session id；同一個 session 有多項時指向排最前面的那項。
   const targetKey = items.find(
     (item) => (item.approval?.sessionId ?? item.session?.id) === target,
@@ -358,7 +394,7 @@ export function InboxPage() {
       <header className="page-head">
         <h1>{t('flows.inbox.title')}</h1>
         <span className="waiting-slot">
-          <Waiting count={items.length} />
+          <Waiting count={allItems.length} />
         </span>
         {/* 全域搜尋（P3 §3.4）：手機的入口在收件匣頂部，開全螢幕搜尋頁。 */}
         <a
@@ -381,26 +417,78 @@ export function InboxPage() {
           onRetry={projects.reload}
         />
       )}
-      {projects.loading && !projects.data ? (
-        <Loading />
-      ) : items.length === 0 ? (
-        <Empty title={t('flows.waiting.none')} next={t('flows.inbox.emptyNext')} />
-      ) : (
-        <div className="phone">
-          {items.map((item, i) => (
-            <InboxItem
-              key={item.key}
-              item={item}
-              context={context}
-              targeted={item.key === targetKey}
-              lead={i === 0}
-            />
-          ))}
-        </div>
-      )}
-      <StaffRequestsSection owner={me.data?.role === 'owner'} />
-      <ReviewInboxSection />
-      <TeamActivitySection />
+      <div className="inbox-tabs" role="tablist" aria-label={t('flows.inbox.tabs.aria')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'waiting'}
+          className="inbox-tab touch"
+          onClick={() => setTab('waiting')}
+          data-testid="inbox-tab-waiting"
+        >
+          {t('flows.inbox.tabs.waiting')}
+          <span className="count num">{items.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'activity'}
+          className="inbox-tab touch"
+          onClick={() => setTab('activity')}
+          data-testid="inbox-tab-activity"
+        >
+          {t('flows.inbox.tabs.activity')}
+          {unreadInScope > 0 && <span className="count num">{unreadInScope}</span>}
+        </button>
+      </div>
+      <InboxZoneBar zoneId={scope.zoneId} counts={counts} onPick={setScopeChoice} />
+      <InboxScopeProvider value={scope.inScope}>
+        {tab === 'activity' ? (
+          <div className="inbox-activity" role="tabpanel" data-testid="inbox-activity">
+            <TeamActivitySection />
+            {unreadInScope === 0 && (
+              <p className="hint" data-testid="inbox-activity-none">
+                {t('flows.inbox.activityNone')}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel">
+            {scope.zoneId !== null && elsewhere > 0 && (
+              <p className="triage-note inbox-elsewhere" data-testid="inbox-elsewhere">
+                {t('flows.inbox.elsewhere', { n: elsewhere })}{' '}
+                <button
+                  type="button"
+                  className="link touch"
+                  onClick={() => setScopeChoice(ALL_ZONES)}
+                  data-testid="inbox-elsewhere-all"
+                >
+                  {t('flows.inbox.zones.showAll')}
+                </button>
+              </p>
+            )}
+            {projects.loading && !projects.data ? (
+              <Loading />
+            ) : items.length === 0 ? (
+              <Empty title={t('flows.waiting.none')} next={t('flows.inbox.emptyNext')} />
+            ) : (
+              <div className="phone">
+                {items.map((item, i) => (
+                  <InboxItem
+                    key={item.key}
+                    item={item}
+                    context={context}
+                    targeted={item.key === targetKey}
+                    lead={i === 0}
+                  />
+                ))}
+              </div>
+            )}
+            <StaffRequestsSection owner={me.data?.role === 'owner'} />
+            <ReviewInboxSection />
+          </div>
+        )}
+      </InboxScopeProvider>
     </Page>
   );
 }

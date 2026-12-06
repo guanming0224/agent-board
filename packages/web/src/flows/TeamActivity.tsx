@@ -11,6 +11,7 @@ import { useViewsUi } from '../views';
 import { errorText, Msg, type Note } from './common';
 import { crossReviewHash } from '../views/overlay';
 import '../review/messages';
+import { useInScope } from './inboxScope';
 
 /** 兩份合在一起的一筆。 */
 type Item = TeamActivity | StaffActivity;
@@ -137,9 +138,16 @@ export function TeamActivitySection({ canvas = false }: { canvas?: boolean }) {
   const connected = useBoard((s) => s.connected);
   const team = useBoard((s) => s.teamActivity);
   const staffItems = useBoard((s) => s.staffActivity);
-  const items: Item[] = [...(team ?? []), ...(staffItems ?? [])].sort((a, b) =>
-    b.at.localeCompare(a.at),
-  );
+  // 收件匣只看某個分頁時（§30）只列那個分頁的團隊；「全部標已讀／全部清除」也只動列出來的。
+  const inScope = useInScope();
+  const scoped = (list: readonly Item[] | null | undefined) =>
+    (list ?? []).filter((a) => inScope({ teamId: a.teamId, sessionId: a.leadSessionId }));
+  const teamShown = scoped(team);
+  const staffShown = scoped(staffItems);
+  const filtered =
+    teamShown.length + staffShown.length < (team?.length ?? 0) + (staffItems?.length ?? 0);
+  const ids = (list: readonly Item[]) => (filtered ? list.map((a) => a.id) : undefined);
+  const items: Item[] = [...teamShown, ...staffShown].sort((a, b) => b.at.localeCompare(a.at));
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
@@ -182,9 +190,9 @@ export function TeamActivitySection({ canvas = false }: { canvas?: boolean }) {
               onClick={() =>
                 void run(() =>
                   Promise.all([
-                    backend.readTeamActivity(),
+                    teamShown.length ? backend.readTeamActivity(ids(teamShown)) : null,
                     // 沒有加開申請的動態就不打這支（舊版 hub 沒有這條路由）。
-                    staffItems?.length ? backend.readStaffActivity() : null,
+                    staffShown.length ? backend.readStaffActivity(ids(staffShown)) : null,
                   ]),
                 )
               }
@@ -200,8 +208,8 @@ export function TeamActivitySection({ canvas = false }: { canvas?: boolean }) {
             onClick={() =>
               void run(() =>
                 Promise.all([
-                  backend.clearTeamActivity(),
-                  staffItems?.length ? backend.clearStaffActivity() : null,
+                  teamShown.length ? backend.clearTeamActivity(ids(teamShown)) : null,
+                  staffShown.length ? backend.clearStaffActivity(ids(staffShown)) : null,
                 ]),
               )
             }

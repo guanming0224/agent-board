@@ -589,6 +589,8 @@ test.describe('收件匣：展開審核卡（原審核中心）', () => {
           detail: JSON.stringify({ approvalId: 'y', kind: 'permission', decision: { behavior: 'allow', remember: true } }) },
       ]; };`,
     });
+    // 最近的決定在「動態」頁（§30）。
+    await page.getByTestId('inbox-tab-activity').click();
     const history = page.getByTestId('review-history');
     await expect(history).toBeVisible();
     expect(await page.evaluate(() => (window as never as { __audit: number }).__audit)).toBe(0);
@@ -610,6 +612,7 @@ test.describe('收件匣：展開審核卡（原審核中心）', () => {
       ...board(),
       patch: `backend.currentUser = async () => ({ id: 'u2', name: 'pat', role: 'member', locale: 'zh-TW' });`,
     });
+    await page.getByTestId('inbox-tab-activity').click();
     await page.getByTestId('review-history').locator('summary').click();
     await expect(page.getByTestId('review-history')).toContainText('操作紀錄只有管理員看得到。');
   });

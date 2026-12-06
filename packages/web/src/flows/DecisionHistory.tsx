@@ -8,6 +8,7 @@ import { useBoard } from '../shared/store';
 import { errorText, Loading, type Loaded } from './common';
 import { StatusBadge } from './StatusBadge';
 import type { ReviewGroup } from './triage';
+import { useInScope } from './inboxScope';
 
 const HISTORY_LIMIT = 20;
 
@@ -94,6 +95,9 @@ export function DecisionHistory({ me }: { me: Loaded<User | null> }) {
     entries: AuditEntry[] | null;
   }>({ loading: false, error: null, entries: null });
   const owner = me.data?.role === 'owner';
+  // 收件匣只看某個分頁時（§30）只列那個分頁的 session 的決定（已經不在的 session 照列）。
+  const inScope = useInScope();
+  const entries = state.entries?.filter((entry) => inScope({ sessionId: entry.sessionId }));
 
   const load = async () => {
     setState((s) => ({ ...s, loading: true, error: null }));
@@ -119,12 +123,12 @@ export function DecisionHistory({ me }: { me: Loaded<User | null> }) {
         </button>
       </p>
     );
-  } else if (state.entries && state.entries.length === 0) {
+  } else if (entries && entries.length === 0) {
     body = <p className="hint">{t('flows.history.none')}</p>;
   } else {
     body = (
       <ol className="history-list">
-        {(state.entries ?? []).map((entry) => (
+        {(entries ?? []).map((entry) => (
           <HistoryRow key={entry.id} entry={entry} />
         ))}
       </ol>

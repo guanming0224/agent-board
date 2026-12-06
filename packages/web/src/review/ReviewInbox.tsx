@@ -9,6 +9,7 @@ import { crossReviewHash } from '../views/overlay';
 import { awaitingReviews, unreadReviews } from './model';
 import './messages';
 import './review.css';
+import { useInScope } from '../flows/inboxScope';
 
 export function ReviewInboxSection() {
   const t = useT();
@@ -16,7 +17,11 @@ export function ReviewInboxSection() {
   const mask = useMaskText();
   const backend = useBoard((s) => s.backend);
   const connected = useBoard((s) => s.connected);
-  const reviews = useBoard((s) => s.reviews) ?? [];
+  // 收件匣只看某個分頁時（§30）只列那個分頁的團隊／session 的審查。
+  const inScope = useInScope();
+  const reviews = (useBoard((s) => s.reviews) ?? []).filter((r) =>
+    inScope({ teamId: r.teamId, sessionId: r.target.sessionId }),
+  );
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const unread = unreadReviews(reviews);

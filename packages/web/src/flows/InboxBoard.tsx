@@ -49,6 +49,15 @@ import {
   type TriageGroup,
   type TriageItem,
 } from './triage';
+import {
+  ALL_ZONES,
+  countByZone,
+  InboxScopeProvider,
+  InboxZoneBar,
+  useInboxScope,
+  useZoneOf,
+  type ScopeChoice,
+} from './inboxScope';
 
 export interface TeamOption {
   id: string;
@@ -592,6 +601,13 @@ export function InboxBoard({
   const setSort = useViewsUi((s) => s.setInboxSort);
   const focusId = useViewsUi((s) => s.focusId);
   const [teamId, setTeamId] = useState<string | null>(null);
+  // 分兩頁（§30）：等你處理（要你動手的）／動態（只是告知的）；分頁篩選預設跟著目前畫布。
+  const [tab, setTab] = useState<'waiting' | 'activity'>('waiting');
+  const [scopeChoice, setScopeChoice] = useState<ScopeChoice>(null);
+  const scope = useInboxScope(scopeChoice);
+  const zoneOf = useZoneOf();
+  const teamActivity = useBoard((s) => s.teamActivity);
+  const staffActivity = useBoard((s) => s.staffActivity);
   const [machineId, setMachineId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -606,11 +622,23 @@ export function InboxBoard({
     () => triageItems(sessions, approvals).filter((item) => !item.counted),
     [sessions, approvals],
   );
-  const team = teams.find((x) => x.id === teamId) ?? null;
-  const items = filterTriage(all, {
+  const scopedTeams = teams.filter((x) => scope.inScope({ teamId: x.id }));
+  const team = scopedTeams.find((x) => x.id === teamId) ?? null;
+  const scoped = all.filter((item) => scope.inScope({ sessionId: item.session.id }));
+  const items = filterTriage(scoped, {
     teamMembers: team ? new Set(team.memberIds) : null,
     machineId,
   });
+  const waitingCounts = countByZone(all, (item) => zoneOf({ sessionId: item.session.id }));
+  const unreadActivity = [...(teamActivity ?? []), ...(staffActivity ?? [])].filter((a) => !a.read);
+  const activityCounts = countByZone(unreadActivity, (a) =>
+    zoneOf({ teamId: a.teamId, sessionId: a.leadSessionId }),
+  );
+  const unreadInScope = unreadActivity.filter((a) =>
+    scope.inScope({ teamId: a.teamId, sessionId: a.leadSessionId }),
+  ).length;
+  // 看的是某個分頁、而別的分頁還有等你的：清單最上面提示，點了看全部。
+  const elsewhere = all.length - scoped.length;
   const groups = sort === 'group' ? groupTriage(items).filter((g) => g.group !== 'other') : null;
   const ordered = groups ? groups.flatMap((g) => g.items) : urgencyOrder(items);
   const order = ordered.map((item) => item.session.id);
@@ -620,7 +648,7 @@ export function InboxBoard({
   const idle = notListed.filter((item) => item.kind === 'idle').length;
   const current = activeId !== null && order.includes(activeId) ? activeId : (order[0] ?? null);
   const targetPresent = target !== null && order.includes(target);
-  // 「還在不在等你」看沒篩過的清單：被團隊／機器篩選藏起來的不算處理完。
+  // 「還在不在等你」看沒篩過的清單：被分頁／團隊／機器篩選藏起來的不算處理完。
   const targetWaiting = target !== null && all.some((item) => item.session.id === target);
   const lit = useHighlight(targetPresent ? target : null, targetPresent, nonce);
 
@@ -629,7 +657,10 @@ export function InboxBoard({
     if (target && targetWaiting && !targetPresent) {
       setTeamId(null);
       setMachineId(null);
+      // 在別的分頁：直接切到那個分頁看（不動畫布）。
+      if (!scope.inScope({ sessionId: target })) setScopeChoice(zoneOf({ sessionId: target }));
     }
+    if (target) setTab('waiting');
   }, [target, targetWaiting, targetPresent, nonce]);
 
   // 網址指到的那一項：展開（推播點進來就能直接按允許）。同一個網址再送一次（nonce 變）也重來。
@@ -692,7 +723,13 @@ export function InboxBoard({
 
   const toggle = (id: string) => setExpandedId((open) => (open === id ? null : id));
 
-  const machineOptions = machines.filter((m) => all.some((i) => i.session.machineId === m.id));
+  const machineOptions = machines.filter((m) => scoped.some((i) => i.session.machineId === m.id));
+  const pickScope = (choice: ScopeChoice) => {
+    setScopeChoice(choice);
+    // 換分頁時，原本選的團隊可能不在新分頁裡：清掉，免得整個清單是空的還看不出原因。
+    setTeamId(null);
+    setMachineId(null);
+  };
 
   const row = (item: TriageItem) => (
     <TriageRow
@@ -722,116 +759,172 @@ export function InboxBoard({
           {t('flows.stale')}
         </div>
       )}
-      <div className="triage-tools">
-        <SortSwitch sort={sort} onSort={setSort} />
-        <div className="triage-filters">
-          {teams.length > 0 && (
-            <label>
-              <span>{t('flows.triage.filter.team')}</span>
-              <select
-                className="sm"
-                value={teamId ?? ''}
-                onChange={(e) => setTeamId(e.target.value || null)}
-                data-testid="triage-filter-team"
-              >
-                <option value="">{t('flows.triage.filter.all')}</option>
-                {teams.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {machineOptions.length > 1 && (
-            <label>
-              <span>{t('flows.triage.filter.machine')}</span>
-              <select
-                className="sm"
-                value={machineId ?? ''}
-                onChange={(e) => setMachineId(e.target.value || null)}
-                data-testid="triage-filter-machine"
-              >
-                <option value="">{t('flows.triage.filter.all')}</option>
-                {machineOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
+      <div className="inbox-tabs" role="tablist" aria-label={t('flows.inbox.tabs.aria')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'waiting'}
+          className="inbox-tab"
+          onClick={() => setTab('waiting')}
+          data-testid="inbox-tab-waiting"
+        >
+          {t('flows.inbox.tabs.waiting')}
+          <span className="count num">{scoped.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'activity'}
+          className="inbox-tab"
+          onClick={() => setTab('activity')}
+          data-testid="inbox-tab-activity"
+        >
+          {t('flows.inbox.tabs.activity')}
+          {unreadInScope > 0 && <span className="count num">{unreadInScope}</span>}
+        </button>
       </div>
-      {target && !targetWaiting && <TargetGone sessionId={target} />}
-      {quota + idle > 0 && (
-        <p className="triage-note" data-testid="triage-note">
-          {t('flows.inbox.notListed', {
-            list: [
-              quota > 0 ? t('flows.triage.notCounted.quota', { n: quota }) : null,
-              idle > 0 ? t('flows.triage.notCounted.idle', { n: idle }) : null,
-            ]
-              .filter(Boolean)
-              .join(t('flows.triage.listSep')),
-          })}
-        </p>
-      )}
-      {projects.error && (
-        <ErrorBox
-          what={t('flows.error.projects', { error: projects.error })}
-          how={t('flows.error.projectsHow')}
-          onRetry={projects.reload}
-        />
-      )}
-      {/* 呼號要有專案名稱才算數（按允許前先確認呼號）：專案清單還沒讀到時先不列。 */}
-      {projects.loading && !projects.data ? (
-        <Loading />
-      ) : all.length === 0 ? (
-        <Empty
-          title={t('flows.waiting.none')}
-          next={
-            <>
-              {t('flows.inbox.emptyNextDesk')} <a href="#/new">{t('flows.new.title')}</a>
-            </>
-          }
-        />
-      ) : (
-        <>
-          <p className="triage-keys">{t('flows.inbox.keys')}</p>
-          <div ref={listRef} className="triage-groups" onKeyDown={onKey}>
-            {groups ? (
-              groups.map(({ group, items: rows }) => (
-                <section
-                  key={group}
-                  className={`triage-group g-${group}`}
-                  aria-labelledby={`triage-${group}`}
-                  data-testid={`triage-group-${group}`}
-                >
-                  <h2 id={`triage-${group}`}>
-                    {t(GROUP_TITLE[group])}
-                    <span className="count num" data-testid={`triage-count-${group}`}>
-                      {rows.length}
-                    </span>
-                  </h2>
-                  {rows.length === 0 ? (
-                    <p className="group-empty">{t(GROUP_EMPTY[group])}</p>
-                  ) : (
-                    <ol className="triage-list">{rows.map(row)}</ol>
-                  )}
-                </section>
-              ))
-            ) : (
-              <ol className="triage-list" data-testid="inbox-urgency">
-                {ordered.map(row)}
-              </ol>
+      <InboxZoneBar
+        zoneId={scope.zoneId}
+        counts={tab === 'waiting' ? waitingCounts : activityCounts}
+        onPick={pickScope}
+      />
+      <InboxScopeProvider value={scope.inScope}>
+        {tab === 'activity' ? (
+          <div className="inbox-activity" role="tabpanel" data-testid="inbox-activity">
+            <TeamActivitySection canvas />
+            {unreadInScope === 0 && (
+              <p className="hint" data-testid="inbox-activity-none">
+                {t('flows.inbox.activityNone')}
+              </p>
             )}
+            <DecisionHistory me={me} />
           </div>
-        </>
-      )}
-      <StaffRequestsSection owner={me.data?.role === 'owner'} />
-      <ReviewInboxSection />
-      <TeamActivitySection canvas />
-      <DecisionHistory me={me} />
+        ) : (
+          <div role="tabpanel">
+            <div className="triage-tools">
+              <SortSwitch sort={sort} onSort={setSort} />
+              <div className="triage-filters">
+                {scopedTeams.length > 0 && (
+                  <label>
+                    <span>{t('flows.triage.filter.team')}</span>
+                    <select
+                      className="sm"
+                      value={teamId ?? ''}
+                      onChange={(e) => setTeamId(e.target.value || null)}
+                      data-testid="triage-filter-team"
+                    >
+                      <option value="">{t('flows.triage.filter.all')}</option>
+                      {scopedTeams.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {machineOptions.length > 1 && (
+                  <label>
+                    <span>{t('flows.triage.filter.machine')}</span>
+                    <select
+                      className="sm"
+                      value={machineId ?? ''}
+                      onChange={(e) => setMachineId(e.target.value || null)}
+                      data-testid="triage-filter-machine"
+                    >
+                      <option value="">{t('flows.triage.filter.all')}</option>
+                      {machineOptions.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            </div>
+            {target && !targetWaiting && <TargetGone sessionId={target} />}
+            {scope.zoneId !== null && elsewhere > 0 && (
+              <p className="triage-note inbox-elsewhere" data-testid="inbox-elsewhere">
+                {t('flows.inbox.elsewhere', { n: elsewhere })}{' '}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => pickScope(ALL_ZONES)}
+                  data-testid="inbox-elsewhere-all"
+                >
+                  {t('flows.inbox.zones.showAll')}
+                </button>
+              </p>
+            )}
+            {quota + idle > 0 && (
+              <p className="triage-note" data-testid="triage-note">
+                {t('flows.inbox.notListed', {
+                  list: [
+                    quota > 0 ? t('flows.triage.notCounted.quota', { n: quota }) : null,
+                    idle > 0 ? t('flows.triage.notCounted.idle', { n: idle }) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(t('flows.triage.listSep')),
+                })}
+              </p>
+            )}
+            {projects.error && (
+              <ErrorBox
+                what={t('flows.error.projects', { error: projects.error })}
+                how={t('flows.error.projectsHow')}
+                onRetry={projects.reload}
+              />
+            )}
+            {/* 呼號要有專案名稱才算數（按允許前先確認呼號）：專案清單還沒讀到時先不列。 */}
+            {projects.loading && !projects.data ? (
+              <Loading />
+            ) : scoped.length === 0 ? (
+              <Empty
+                title={t('flows.waiting.none')}
+                next={
+                  <>
+                    {t('flows.inbox.emptyNextDesk')} <a href="#/new">{t('flows.new.title')}</a>
+                  </>
+                }
+              />
+            ) : (
+              <>
+                <p className="triage-keys">{t('flows.inbox.keys')}</p>
+                <div ref={listRef} className="triage-groups" onKeyDown={onKey}>
+                  {groups ? (
+                    groups.map(({ group, items: rows }) => (
+                      <section
+                        key={group}
+                        className={`triage-group g-${group}`}
+                        aria-labelledby={`triage-${group}`}
+                        data-testid={`triage-group-${group}`}
+                      >
+                        <h2 id={`triage-${group}`}>
+                          {t(GROUP_TITLE[group])}
+                          <span className="count num" data-testid={`triage-count-${group}`}>
+                            {rows.length}
+                          </span>
+                        </h2>
+                        {rows.length === 0 ? (
+                          <p className="group-empty">{t(GROUP_EMPTY[group])}</p>
+                        ) : (
+                          <ol className="triage-list">{rows.map(row)}</ol>
+                        )}
+                      </section>
+                    ))
+                  ) : (
+                    <ol className="triage-list" data-testid="inbox-urgency">
+                      {ordered.map(row)}
+                    </ol>
+                  )}
+                </div>
+              </>
+            )}
+            <StaffRequestsSection owner={me.data?.role === 'owner'} />
+            <ReviewInboxSection />
+          </div>
+        )}
+      </InboxScopeProvider>
     </div>
   );
 }

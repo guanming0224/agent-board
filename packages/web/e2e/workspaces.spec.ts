@@ -131,8 +131,12 @@ test('觸控做法：團隊面板頂部的工作區下拉直接移；分頁帶�
   const bId = (await tab(page, 'B').getAttribute('data-testid'))!.replace('zone-tab-', '');
   await expect(page.getByTestId(`zone-waiting-${bId}`)).toHaveText('1');
   await expect(page.getByTestId('waiting-count')).toHaveText(total!);
-  // 收件匣全域：每列有工作區晶片。
+  // 收件匣（§30）預設只看目前分頁（主要）：s-auth 在 B，不列，上方提示其他分頁還有；點「看全部分頁」才列出來，列上有工作區晶片。
   await page.goto('/#/inbox');
+  await expect(page.getByTestId('queue-s-auth')).toHaveCount(0);
+  await expect(page.getByTestId('inbox-elsewhere')).toContainText('1');
+  await expect(page.getByTestId(`inbox-zone-${bId}`)).toContainText('1');
+  await page.getByTestId('inbox-elsewhere-all').click();
   await expect(page.getByTestId('zone-chip-s-auth')).toContainText('B');
   await page.goto('/#/canvas');
   // 「下一個等我的」順序：ERR（s-ml，主要）→ PERM（s-auth，B）。第二下要切到 B 並聚焦它。
@@ -544,4 +548,52 @@ test('隊長自主擴編：隊長自己加的成員在名單上顯示「由 LD �
     '由 Write tests 新增：Nobody on the team edits the login code yet.',
   );
   await expect(panel.getByTestId('roster-added-s-tests')).toHaveCount(0);
+});
+
+test('收件匣依分頁看（§30）：預設只看目前分頁，分頁標籤帶數量、可切到別頁或全部；動態另一頁、一樣依分頁；推播連結指到別頁自動切過去', async ({
+  page,
+}) => {
+  await page.goto('/#/canvas');
+  await addZone(page, 'B');
+  await tab(page, '主要').click();
+  const bId = (await tab(page, 'B').getAttribute('data-testid'))!.replace('zone-tab-', '');
+  await page.goto(`/#/team/${TEAM}`);
+  await page.getByTestId('team-zone-select').selectOption({ label: 'B' });
+  await page.goto('/#/inbox');
+  // 等你處理：只列主要的（s-ml），s-auth 在 B。
+  await expect(page.getByTestId('inbox-tab-waiting')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('queue-s-ml')).toBeVisible();
+  await expect(page.getByTestId('queue-s-auth')).toHaveCount(0);
+  await expect(page.getByTestId('inbox-zone-main')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId(`inbox-zone-${bId}`)).toContainText('1');
+  // 切到 B：只剩 s-auth；畫布的分頁不跟著動。
+  await page.getByTestId(`inbox-zone-${bId}`).click();
+  await expect(page.getByTestId('queue-s-auth')).toBeVisible();
+  await expect(page.getByTestId('queue-s-ml')).toHaveCount(0);
+  await expect(page.getByTestId('inbox-elsewhere')).toBeVisible();
+  await expect(tab(page, '主要')).toHaveAttribute('aria-selected', 'true');
+  // 全部分頁：兩個都在。
+  await page.getByTestId('inbox-zone-all').click();
+  await expect(page.getByTestId('queue-s-auth')).toBeVisible();
+  await expect(page.getByTestId('queue-s-ml')).toBeVisible();
+  await expect(page.getByTestId('inbox-elsewhere')).toHaveCount(0);
+  // 動態：團隊動態在 B 的團隊；等你處理頁不再有團隊動態。
+  await expect(page.getByTestId('team-activity')).toHaveCount(0);
+  await page.getByTestId('inbox-tab-activity').click();
+  await expect(page.getByTestId('team-activity')).toBeVisible();
+  await page.getByTestId('inbox-zone-main').click();
+  await expect(page.getByTestId('team-activity')).toHaveCount(0);
+  await expect(page.getByTestId('inbox-activity-none')).toBeVisible();
+  // 推播連結指到 B 的 s-auth：自動回到等你處理、切到 B、展開那一列。
+  await page.goto('/#/inbox/s-auth');
+  await expect(page.getByTestId('inbox-tab-waiting')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId(`inbox-zone-${bId}`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('queue-s-auth')).toHaveClass(/expanded/);
+});
+
+test('收件匣只有一個分頁時不出現分頁標籤列，等你處理照常全部列出', async ({ page }) => {
+  await page.goto('/#/inbox');
+  await expect(page.getByTestId('inbox-zone-all')).toHaveCount(0);
+  await expect(page.getByTestId('queue-s-auth')).toBeVisible();
+  await expect(page.getByTestId('queue-s-ml')).toBeVisible();
 });
