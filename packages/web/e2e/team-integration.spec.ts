@@ -818,8 +818,9 @@ test('隊長自主擴編（真 hub、真 MCP server）：spawn_member → 新成
   await expect(page.getByTestId(`roster-added-${member.id}`)).toHaveText(
     '由 staff-ld 新增：Need a survey first.',
   );
-  // 收件匣的團隊動態（WS 推來的）。
+  // 收件匣的團隊動態（WS 推來的；§30 起在「動態」頁）。
   await page.goto('/#/inbox');
+  await page.getByTestId('inbox-drawer').getByTestId('inbox-tab-activity').click();
   const activity = page.getByTestId('inbox-drawer').getByTestId('team-activity');
   await expect(activity.locator('.activity-row').first().locator('.activity-text')).toHaveText(
     'staff-ld 新增了 staff-ld-RS（研究）',
