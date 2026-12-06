@@ -34,6 +34,7 @@ import type {
   SessionInspect,
   SessionSpec,
   Settings,
+  Summary,
   Task,
   Team,
   TeamHoldMode,
@@ -329,6 +330,10 @@ export interface BoardBackend {
   getModelLists(): Promise<ModelLists>;
   /** 團隊模式的預設值與人數上限（CONTRACTS §27，一般使用者也讀得到）。舊 hub 沒有這條路由＝null（不顯示開關）。 */
   getTeamModeInfo(): Promise<TeamModeInfo | null>;
+  /** 閒置提醒的天數（CONTRACTS §32，一般使用者也讀得到）。舊 hub 沒有這條路由＝預設 3。 */
+  getIdleDays(): Promise<number>;
+  /** 每日／每週摘要（CONTRACTS §33）：唯讀，時間範圍 [from, to)，最多 8 天。 */
+  summary(from: string, to: string): Promise<Summary>;
   updateSettings(patch: Partial<Settings>): Promise<Settings>;
   /** 操作紀錄（只有 owner）。由新到舊。 */
   listAudit(filter: AuditFilter): Promise<AuditEntry[]>;

@@ -42,6 +42,8 @@ import { DenyForm } from './DenyForm';
 import { TeamActivitySection } from './TeamActivity';
 import { StaffRequestsSection } from './StaffRequests';
 import { ReviewInboxSection } from '../review/ReviewInbox';
+import { IdleSection } from '../idle';
+import '../summary/messages';
 import { summarizeTool } from './toolView';
 import { isFault, workItems, type WorkItem } from './workItems';
 import {
@@ -406,6 +408,15 @@ export function InboxPage() {
         >
           <SearchIcon />
         </a>
+        {/* 每日摘要（§33）：手機的入口在收件匣頂部，開全螢幕頁。 */}
+        <a
+          className="button touch inbox-summary"
+          href="#/summary"
+          title={t('summary.open')}
+          data-testid="inbox-summary"
+        >
+          {t('summary.openShort')}
+        </a>
         <MaskChip />
       </header>
       <WaitingBanner />
@@ -451,6 +462,11 @@ export function InboxPage() {
                 {t('flows.inbox.activityNone')}
               </p>
             )}
+            <p className="inbox-summary-link">
+              <a href="#/summary" data-testid="inbox-summary-link">
+                {t('summary.open')} →
+              </a>
+            </p>
           </div>
         ) : (
           <div role="tabpanel">
@@ -486,6 +502,7 @@ export function InboxPage() {
             )}
             <StaffRequestsSection owner={me.data?.role === 'owner'} />
             <ReviewInboxSection />
+            <IdleSection phone />
           </div>
         )}
       </InboxScopeProvider>

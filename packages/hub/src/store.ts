@@ -12,6 +12,9 @@ import {
   DEFAULT_ZONE_ID,
   DEFAULT_DANGER_RULES,
   DEFAULT_STUCK_MINUTES,
+  IDLE_DAYS_DEFAULT,
+  type SummaryAuditRow,
+  type SummaryEventRow,
   DispatchWork,
   MemberAdded,
   MODEL_LISTS_DEFAULT,
@@ -142,6 +145,7 @@ const DEFAULT_SETTINGS = (listenAddress: string): Settings => ({
   canarySoakHours: CANARY_SOAK_HOURS_DEFAULT,
   modelLists: { claude: [...MODEL_LISTS_DEFAULT.claude], codex: [...MODEL_LISTS_DEFAULT.codex] },
   teamModeDefault: false,
+  idleDays: IDLE_DAYS_DEFAULT,
 });
 
 interface UserRow {
@@ -1958,6 +1962,68 @@ export class Store {
         'INSERT INTO audit_log (id, user_id, session_id, action, detail, at) VALUES (?, ?, ?, ?, ?, ?)',
       )
       .run(entry.id, entry.userId, entry.sessionId, entry.action, entry.detail, entry.at);
+  }
+
+  /**
+   * 摘要（CONTRACTS §33）用：時間範圍 [from, to) 內、指定種類的事件，最多 limit 列（由舊到新）。
+   * 走 session_events_type (type, at) 索引；值一律走參數。
+   */
+  summaryEvents(
+    types: readonly string[],
+    from: string,
+    to: string,
+    limit: number,
+  ): SummaryEventRow[] {
+    if (types.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, type, payload, at FROM session_events
+           WHERE type IN (${types.map(() => '?').join(', ')}) AND at >= ? AND at < ?
+           ORDER BY at, rowid LIMIT ?`,
+      )
+      .all(...types, from, to, limit) as {
+      session_id: string;
+      type: string;
+      payload: string;
+      at: string;
+    }[];
+    return rows.map((r) => {
+      let payload: unknown = null;
+      try {
+        payload = JSON.parse(r.payload);
+      } catch {
+        payload = null;
+      }
+      return { sessionId: r.session_id, type: r.type, payload, at: r.at };
+    });
+  }
+
+  /** 摘要用：時間範圍 [from, to) 內、指定動作的 audit，最多 limit 列（由舊到新）。 */
+  summaryAudit(
+    actions: readonly string[],
+    from: string,
+    to: string,
+    limit: number,
+  ): SummaryAuditRow[] {
+    if (actions.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, action, detail, at FROM audit_log
+           WHERE action IN (${actions.map(() => '?').join(', ')}) AND at >= ? AND at < ?
+           ORDER BY at, rowid LIMIT ?`,
+      )
+      .all(...actions, from, to, limit) as {
+      session_id: string | null;
+      action: string;
+      detail: string;
+      at: string;
+    }[];
+    return rows.map((r) => ({
+      sessionId: r.session_id,
+      action: r.action,
+      detail: r.detail,
+      at: r.at,
+    }));
   }
 
   listAudit(filter: AuditFilter): AuditEntry[] {

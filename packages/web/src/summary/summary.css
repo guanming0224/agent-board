@@ -1,0 +1,88 @@
+/* 每日摘要（CONTRACTS §33）：外框沿用用量詳情的 .usage-page／.usage-card。 */
+.page.summary-page {
+  max-width: 960px;
+}
+.summary-page .usage-filters {
+  margin-top: var(--space-3);
+}
+.summary-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+.summary-stat {
+  min-width: 0;
+}
+.summary-stat dt {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.summary-stat dd {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 650;
+}
+.summary-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-6);
+  margin-top: var(--space-3);
+}
+.summary-cols h4 {
+  margin: 0 0 var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+.summary-cols .hint {
+  margin: 0;
+}
+.summary-teams,
+.summary-trouble {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--fs-ctl-sm);
+}
+.summary-teams li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+.summary-teams li + li,
+.summary-trouble li + li {
+  border-top: 1px solid var(--border);
+}
+.summary-trouble li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+}
+.summary-trouble button.link {
+  min-height: var(--ctl-h-sm);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.summary-trouble .summary-st.st-error {
+  border-color: var(--fault);
+  color: var(--fault);
+}
+.summary-page .summary-quiet,
+.summary-page .summary-foot {
+  margin-top: var(--space-3);
+}
+@media (max-width: 640px) {
+  .summary-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .summary-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .page.summary-page {
+    padding: 0 var(--space-4) var(--space-6);
+  }
+}

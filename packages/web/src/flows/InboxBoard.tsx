@@ -37,6 +37,8 @@ import { DenyForm } from './DenyForm';
 import { TeamActivitySection } from './TeamActivity';
 import { StaffRequestsSection } from './StaffRequests';
 import { ReviewInboxSection } from '../review/ReviewInbox';
+import { IdleSection } from '../idle';
+import '../summary/messages';
 import { summarizeTool } from './toolView';
 import {
   contextLine,
@@ -798,6 +800,11 @@ export function InboxBoard({
               </p>
             )}
             <DecisionHistory me={me} />
+            <p className="inbox-summary-link">
+              <a href="#/summary" data-testid="inbox-summary-link">
+                {t('summary.open')} →
+              </a>
+            </p>
           </div>
         ) : (
           <div role="tabpanel">
@@ -922,6 +929,7 @@ export function InboxBoard({
             )}
             <StaffRequestsSection owner={me.data?.role === 'owner'} />
             <ReviewInboxSection />
+            <IdleSection />
           </div>
         )}
       </InboxScopeProvider>

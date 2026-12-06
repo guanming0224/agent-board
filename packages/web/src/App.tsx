@@ -22,6 +22,8 @@ import { isSearchShortcut, SearchPanel } from './search';
 import { TeamContent, TeamDrawer } from './team';
 import { MachinesPage } from './machines';
 import { UsagePage } from './usage';
+import { SummaryPage } from './summary';
+import './summary/messages';
 import { CrossReviewPage } from './review';
 import { GitInitPage } from './flows/SessionGitInit';
 import {
@@ -123,6 +125,7 @@ function ModalContent({ kind }: { kind: ModalKind }) {
   if (kind === 'search') return <SearchPanel />;
   if (kind === 'transcript') return <TranscriptPage />;
   if (kind === 'usage') return <UsagePage />;
+  if (kind === 'summary') return <SummaryPage />;
   if (kind === 'machines') return <MachinesPage />;
   if (kind === 'crossReview') return <CrossReviewPage />;
   if (kind === 'gitInit') return <GitInitPage />;
@@ -157,6 +160,7 @@ const MODAL_LABEL: Record<ModalKind, string> = {
   search: 'search.title',
   transcript: 'flows.archive.transcript',
   usage: 'usage.title',
+  summary: 'summary.title',
   machines: 'machines.title',
   crossReview: 'review.title',
   gitInit: 'flows.gitInit.pageTitle',

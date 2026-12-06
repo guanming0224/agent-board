@@ -355,6 +355,7 @@ export function registerRest(app: FastifyInstance, deps: RestDeps): void {
       return hub.latestUsage(id);
     },
     usageReport: () => hub.usageReport(),
+    summaryGet: (ctx) => hub.summary(ctx.query),
     usageHistory: () => hub.usageHistoryReport(),
 
     sessionsList: (ctx) => store.listSessions(ctx.query.archived),
@@ -639,6 +640,8 @@ export function registerRest(app: FastifyInstance, deps: RestDeps): void {
     settingsGet: () => store.getSettings(),
     // 新增 session 的模型下拉清單（§26）：一般使用者也讀得到，只回清單本身。
     modelListsGet: () => store.getSettings().modelLists,
+    // 閒置提醒的天數（§32）：收件匣要用，一般使用者也讀得到（設定本身只有 owner）。
+    idleGet: () => ({ days: store.getSettings().idleDays }),
     // 團隊模式（§27）：新增 session 頁要的預設值與上限，一般使用者也讀得到（設定本身只有 owner）。
     teamModeGet: () => {
       const settings = store.getSettings();

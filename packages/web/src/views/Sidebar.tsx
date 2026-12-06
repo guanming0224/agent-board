@@ -19,7 +19,8 @@ import {
   formatTokensFull,
   windowDays,
 } from './usage';
-import { MACHINES_HASH, USAGE_HASH } from './overlay';
+import { MACHINES_HASH, SUMMARY_HASH, USAGE_HASH } from './overlay';
+import '../summary/messages';
 import '../machines/messages';
 import { useUsageStore } from './usageStore';
 
@@ -227,6 +228,12 @@ function SidebarBody() {
         )}
       </section>
       <UsageSection />
+      {/* 每日／每週摘要（§33）：同「看用量詳情」的文字連結。 */}
+      <section>
+        <a className="usage-open side" href={SUMMARY_HASH} data-testid="summary-side-open">
+          {t('summary.open')} →
+        </a>
+      </section>
       <section>
         <h3>{t('views.side.legend')}</h3>
         <StatusLegend />

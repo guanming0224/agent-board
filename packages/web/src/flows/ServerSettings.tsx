@@ -14,6 +14,9 @@ import {
   CANARY_SOAK_HOURS_MAX,
   CANARY_SOAK_HOURS_MIN,
   LEGACY_CANARY_SOAK_HOURS,
+  IDLE_DAYS_DEFAULT,
+  IDLE_DAYS_MAX,
+  IDLE_DAYS_MIN,
   type Settings,
 } from '@agent-board/protocol';
 import { useT } from '../shared/i18n';
@@ -22,6 +25,8 @@ import { errorText, Msg, type Note } from './common';
 import { KEY_CATEGORY, settingsHash, type Category } from './settingsNav';
 import { Section } from './settingsParts';
 import '../review/messages';
+import { setIdleDays } from '../idle/store';
+import '../idle/messages';
 import { listenAddressError, originError } from './validation';
 
 type SettingsKey = keyof Settings;
@@ -29,11 +34,20 @@ type SettingsKey = keyof Settings;
 const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const POSITIVE_INT = /^[1-9]\d*$/;
 
+/** 閒置天數（§32）：1–90 的整數；不合法回 null。 */
+export function idleDaysOf(text: string): number | null {
+  const value = text.trim();
+  if (!POSITIVE_INT.test(value)) return null;
+  const n = Number(value);
+  return n >= IDLE_DAYS_MIN && n <= IDLE_DAYS_MAX ? n : null;
+}
+
 /** 輸入框裡的原始文字：不合法的值不寫進草稿，但要留在框裡讓人改。 */
 interface Texts {
   deny: string;
   max: string;
   stuck: string;
+  idle: string;
   limit: string;
   teamLimit: string;
   soak: string;
@@ -44,6 +58,7 @@ const textsOf = (s: Settings | null): Texts => ({
   deny: s?.quotaGuards.denyReadPaths.join('\n') ?? '',
   max: s?.quotaGuards.maxConcurrentSessions?.toString() ?? '',
   stuck: s ? String(s.stuckMinutes) : '',
+  idle: s ? String(s.idleDays ?? IDLE_DAYS_DEFAULT) : '',
   limit: s ? String(s.notifications.waitingLimit) : '',
   teamLimit: s ? String(s.autoStaff.teamLimit) : '',
   soak: soakSupported(s) ? String(s.canarySoakHours) : '',
@@ -63,6 +78,7 @@ export interface ServerSettingsForm {
   addressError: ReturnType<typeof listenAddressError>;
   badOrigin: boolean;
   stuckValid: boolean;
+  idleValid: boolean;
   maxValid: boolean;
   limitValid: boolean;
   teamLimitValid: boolean;
@@ -118,6 +134,7 @@ export function useServerSettings(loaded: Settings | null): ServerSettingsForm |
   const addressError = listenAddressError(draft.listenAddress);
   const badOrigin = originError(draft.publicOrigin ?? '');
   const stuckValid = POSITIVE_INT.test(texts.stuck.trim());
+  const idleValid = idleDaysOf(texts.idle) !== null;
   const maxValid = texts.max.trim() === '' || POSITIVE_INT.test(texts.max.trim());
   const quiet = draft.notifications.quietHours;
   const quietInvalid = quiet !== null && (!quiet.start || !quiet.end);
@@ -128,7 +145,9 @@ export function useServerSettings(loaded: Settings | null): ServerSettingsForm |
 
   const invalidCategories = new Set<Category>();
   if (quietInvalid || !limitValid) invalidCategories.add('notify');
-  if (!stuckValid || !maxValid || !teamLimitValid) invalidCategories.add('sessions');
+  if (!stuckValid || !idleValid || !maxValid || !teamLimitValid) {
+    invalidCategories.add('sessions');
+  }
   if (addressError !== null || badOrigin) invalidCategories.add('security');
   if (!soakValid) invalidCategories.add('machines');
 
@@ -155,6 +174,8 @@ export function useServerSettings(loaded: Settings | null): ServerSettingsForm |
       const next = await backend.updateSettings(changes as Partial<Settings>);
       setSaved(next);
       setDraft(next);
+      // 收件匣的閒置清單跟著新天數（不用重讀 /api/idle）。
+      if (next.idleDays !== undefined) setIdleDays(next.idleDays);
       // 框裡的字跟著 hub 存下的值（例如去空白、空行），還沒按「新增規則」的那條留著。
       setTexts((prev) => ({ ...textsOf(next), newRule: prev.newRule }));
       setNote({ text: t('flows.settings.saved') });
@@ -184,6 +205,7 @@ export function useServerSettings(loaded: Settings | null): ServerSettingsForm |
     addressError,
     badOrigin,
     stuckValid,
+    idleValid,
     maxValid,
     limitValid,
     teamLimitValid,
@@ -349,7 +371,11 @@ export function StuckSection({ form }: { form: ServerSettingsForm }) {
   const t = useT();
   const { texts, stuckValid } = form;
   return (
-    <Section id="stuck" title={t('flows.settings.stuck')} dirty={form.isDirty('stuckMinutes')}>
+    <Section
+      id="stuck"
+      title={t('flows.settings.stuck')}
+      dirty={form.isDirty('stuckMinutes', 'idleDays')}
+    >
       <div className="field">
         <label htmlFor="st-stuck">{t('flows.security.stuck')}</label>
         <input
@@ -367,6 +393,30 @@ export function StuckSection({ form }: { form: ServerSettingsForm }) {
         />
         {!stuckValid && <p className="field-error">{t('flows.security.positiveInt')}</p>}
       </div>
+      {/* 閒置提醒（§32）：舊 hub 的設定沒有這個鍵就不顯示。 */}
+      {form.draft.idleDays !== undefined && (
+        <div className="field">
+          <label htmlFor="st-idle">{t('idle.settings.label')}</label>
+          <input
+            id="st-idle"
+            className="short num"
+            inputMode="numeric"
+            value={texts.idle}
+            aria-invalid={!form.idleValid}
+            aria-describedby="st-idle-hint"
+            onChange={(e) => {
+              form.setText('idle', e.target.value);
+              const days = idleDaysOf(e.target.value);
+              if (days !== null) form.patch({ idleDays: days });
+            }}
+            data-testid="settings-idle-days"
+          />
+          <p className="hint" id="st-idle-hint">
+            {t('idle.settings.hint')}
+          </p>
+          {!form.idleValid && <p className="field-error">{t('idle.settings.invalid')}</p>}
+        </div>
+      )}
     </Section>
   );
 }

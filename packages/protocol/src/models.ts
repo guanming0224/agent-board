@@ -936,6 +936,11 @@ export const CANARY_SOAK_HOURS_MIN = 0;
 export const CANARY_SOAK_HOURS_MAX = 168;
 export const CANARY_SOAK_HOURS_DEFAULT = 0;
 
+/** 閒置提醒（GM 2026-12-06，CONTRACTS §32）：沒封存、不在執行中、超過幾天沒有輸出或狀態變化。 */
+export const IDLE_DAYS_DEFAULT = 3;
+export const IDLE_DAYS_MIN = 1;
+export const IDLE_DAYS_MAX = 90;
+
 /** Lead 增補的 `settings` 鍵值表內容（§3 沒有列，但 §5.3-7、§7、§8 都需要）。 */
 export const Settings = z.object({
   listenAddress: z.string(),
@@ -1011,8 +1016,17 @@ export const Settings = z.object({
    * 舊設定沒有這個鍵＝關。一般使用者用 `GET /api/team-mode` 讀。
    */
   teamModeDefault: z.boolean().default(false),
+  /**
+   * 閒置提醒的天數（GM 2026-12-06，CONTRACTS §32）：收件匣「閒置 N 天以上」的 N。只影響顯示，不會自動封存。
+   * 存在 settings 表 `idleDays` 鍵，不升 schema；舊設定沒有這個鍵＝3。一般使用者用 `GET /api/idle` 讀。
+   */
+  idleDays: z.number().int().min(IDLE_DAYS_MIN).max(IDLE_DAYS_MAX).default(IDLE_DAYS_DEFAULT),
 });
 export type Settings = z.infer<typeof Settings>;
+
+/** `GET /api/idle`（auth user）：閒置提醒的天數。設定本身只有 owner 能讀。舊 hub 沒有這條路由＝用預設 3。 */
+export const IdleInfo = z.object({ days: z.number().int().min(IDLE_DAYS_MIN).max(IDLE_DAYS_MAX) });
+export type IdleInfo = z.infer<typeof IdleInfo>;
 
 /**
  * 新增 session 頁要知道的團隊模式資訊（`GET /api/team-mode`，auth user）：設定本身只有 owner 能讀。

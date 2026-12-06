@@ -2404,3 +2404,16 @@
     margin: 0 calc(-1 * var(--space-4));
   }
 }
+
+/* 收件匣「動態」頁底部的每日摘要連結（CONTRACTS §33）。 */
+.flows .inbox-summary-link {
+  margin: var(--space-4) 0 0;
+  font-size: var(--fs-ctl-sm);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .flows .inbox-summary-link a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ctl-h-touch);
+  }
+}
