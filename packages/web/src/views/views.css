@@ -1061,3 +1061,44 @@ body:has(.float-box.is-dragging) {
   color: var(--muted);
   font-size: var(--fs-ctl-sm);
 }
+
+/* 新版提示列（CONTRACTS §34）：底部置中、蓋在畫布指令列與次畫面之上；手機留出安全區。 */
+.new-version {
+  position: fixed;
+  left: 50%;
+  /* 畫布底部指令列（約 48px）上方，不擋「新增 session」。 */
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: var(--fs-ctl-sm);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
+}
+.new-version > span {
+  flex: 1 1 auto;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .new-version {
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    transform: none;
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .new-version > span {
+    flex-basis: 100%;
+  }
+  .new-version button {
+    flex: 1 1 0;
+    min-height: var(--ctl-h-touch);
+  }
+}

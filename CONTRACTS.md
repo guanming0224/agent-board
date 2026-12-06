@@ -1631,3 +1631,11 @@ GM：展開（全尺寸終端機 `#/terminal/<id>`）後，左邊清單把所有
 - **依團隊分組**：每個團隊一組（標題＝團隊名稱＋數量，`full-group-<teamId>`），團隊照名稱排；不在任何團隊的放最後「單獨 session」（`full-group-solo`）。同時在幾個團隊的算名稱排序第一個（和分頁歸屬同一套）。每組裡等你的排前面（順序和待處理清單相同），其他照原本順序。這個分頁一個 session 都沒有時寫「這個分頁沒有 session。」
 - 順帶修 §29 的版面：對話框在等決定（指令列 `.blocked`、下面一行說明）時，📎 和輸入框保持同一行。
 - 測試：`e2e/workspaces.spec.ts`（team config）一則新的。
+
+## §34 新版提示（GM 2026-12-06）
+hub 換版後，開著的頁面還在跑舊的網頁程式（hub 換版不會讓瀏覽器重新載入），看起來像沒更新。
+- 網頁和 hub 是同一份發布檔，所以以 hub 的 `GET /api/health`（不需登入）回的 `buildId` 當網頁的版本。開頁時記下一次；之後 **WebSocket 斷線後接回**（hub 換版一定會重啟）、**分頁切回前景**（`visibilitychange`）、**每 10 分鐘** 再問一次。
+- `buildId` 和開頁時不同 → 畫面底部置中顯示「有新版 {version}，重新載入才會用新版。」＋「重新載入」（`location.reload()`）＋「稍後」。所有畫面（畫布、展開頁、手機頁、登入頁）都看得到。
+- **不自動重新載入**：打到一半的字、終端機捲動位置會不見，由使用者決定時機。
+- 「稍後」只對那一個 buildId 有效；hub 再換一版會再提示。問不到（hub 重啟中、demo 的開發伺服器）就維持原狀、不提示。
+- 程式：`packages/web/src/shared/newVersion.ts`、`newVersionModel.ts`、`views/NewVersionBar.tsx`；測試 `newVersion.test.ts`、`e2e/new-version.spec.ts`（掛在 canvas.config）。

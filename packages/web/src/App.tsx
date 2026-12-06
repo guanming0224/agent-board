@@ -41,6 +41,7 @@ import {
   type RightPanel,
 } from './views';
 import { ModalLayer, PhonePage } from './views/Overlays';
+import { NewVersionBar } from './views/NewVersionBar';
 import { PHONE_QUERY, PHONE_WIDTH } from './shared/breakpoints';
 
 const PUBLIC_PAGES = new Set(['login', 'onboarding']);
@@ -355,5 +356,10 @@ export function App() {
   } else {
     content = <Board nav={nav} phone={phone} />;
   }
-  return content;
+  return (
+    <>
+      {content}
+      <NewVersionBar />
+    </>
+  );
 }

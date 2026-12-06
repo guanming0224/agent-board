@@ -153,6 +153,9 @@ registerMessages('zh-TW', {
   'views.loading': '載入中',
   'views.retry': '再試一次',
   'views.stale': '連不到 hub，畫面停在 {time}。恢復後會自動接回，這段時間不能送指令。',
+  'views.newVersion.text': '有新版 {version}，重新載入才會用新版。',
+  'views.newVersion.reload': '重新載入',
+  'views.newVersion.later': '稍後',
   'views.error.board': '讀不到 session 清單：{detail}。確認 hub 有在跑，再按「再試一次」。',
 });
 
@@ -318,6 +321,9 @@ registerMessages('en', {
   'views.span.day': '{n}d',
   'views.loading': 'Loading',
   'views.retry': 'Try again',
+  'views.newVersion.text': 'Version {version} is available. Reload to use it.',
+  'views.newVersion.reload': 'Reload',
+  'views.newVersion.later': 'Later',
   'views.stale':
     'Cannot reach the hub. The view is frozen at {time} and will reconnect on its own; commands are off until then.',
   'views.error.board':
