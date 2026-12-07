@@ -865,9 +865,10 @@ NDJSON，一行一則，上限 16 MB。`SESSION_HOST_PROTOCOL = 2`（2026-11-12 
 1. 有 `hostProcesses`（Windows 而且有 `AGENT_BOARD_INSTALL_ROOT`）、有服務名稱、不是 off。
 2. 節流：`<dataDir>/session-host-cleanup.json`（600，只記時間）——兩次至少隔 10 分鐘、24 小時最多 3 次，daemon 重啟也算；記不下來就不做（避免反覆重啟的迴圈）。
 3. 查得到程序清單，而且找得到這份安裝的 host 程序（找不到＝pipe 可能被別的程式占，不動；§20.3 的 `session_host_unauthorized` 警示照送）。
-4. **沒有 agent 掛在上面**：每個 host 都沒有子程序（Windows 上 host 養的 agent 與 ConPTY 的 conhost 是它的子程序），而且快照記的 agent（pid＋啟動時間）都不在了。例外：`timeout` 時再給 10 秒握手還是逾時＝host 本身已無法回應，不看這一項。
+4. **沒有 agent 掛在上面**：每個 host 都沒有子程序（Windows 上 host 養的 agent 與 ConPTY 的 conhost 是它的子程序），而且快照記的 agent（pid＋啟動時間）都不在了，而且**沒有快照缺 pid 的未結束 session**（本機清單裡、有快照但沒記 `agentPid`＝很舊的版本留下的，agent 在不在查不到 → 保守不收，log 寫「有 N 個 session 的快照沒有記 agent 的 pid」與手動做法；2026-12-07）。例外：`timeout` 時再給 10 秒握手還是逾時＝host 本身已無法回應，不看這一項。面板手動重啟（§20.8，使用者確認過會結束所有 agent）不看這一項。
 5. 先記一筆節流紀錄，再照面板重啟的 Windows 做法（§20.8）收掉所有 host、`/Run`、等程序出現；成功後再連一次（最多 15 秒），連上就是 host 模式、上一輪的 session 照 §20.3 第 4 點 --resume；還是不能用就照舊 unusable。
 
+- **同時只有一個「重新啟動 host」（2026-12-07）**：面板重啟（Windows 的結束程序＋`/Run`＋等程序，Mac／Linux 的 `kickstart -k`／`systemctl restart`）與自動收掉共用同一個進行中的 promise（`Daemon.startingHostOnce`）：已經有一個在跑，第二個不再結束程序、不再 `/Run`，等那一次的結果。進行中時重連流程（`connectSessionHost`，例如面板重啟收掉 host 後的「host 連線中斷」接回）看到 host 不在**不自己叫服務管理程式**，等那一次完成（上限 90 秒，到了當成卡住、自己啟動一次並寫 log），再照常重試連線；兩個重連同時要啟動時也共用同一次。只包「結束 → 啟動 → 等程序出現」，之後的重連不在裡面（重連會等它，包進來會互等）。原本只靠工作排程器的 IgnoreNew、或第二個 host 發現 pipe 被佔而結束。
 - 有 agent 掛著而不自動收時，log 寫明原因與做法：等 session 停下後在機器頁按「重啟 session host」（§20.8，Windows 現在支援），或重新安裝並加 `--restart-session-host`。
 - Mac／Linux 不自動收（沒有遇過；launchd／systemd 停得掉服務本身）。
 
@@ -875,7 +876,8 @@ NDJSON，一行一則，上限 16 MB。`SESSION_HOST_PROTOCOL = 2`（2026-11-12 
 
 - **Windows 未實測**（本機是 Mac）：CIM 的指令列格式、`taskkill /T` 會不會連帶 ConPTY 的 conhost、`/Run` 後的時序都只在單元測試用替身驗證；Windows CI 跑 `hostProcesses.test.ts`（真的 PowerShell＋taskkill 找到並結束假的 host 程序、別的 node 不動）與 `service-processes.test.mjs`。
 - 誤殺：只認安裝根目錄底下 node 直接跑的 `session-host\dist\main.mjs`；同一個使用者另裝一份在不同根目錄的不受影響。父 pid 被重用時子程序數可能多算（＝更保守，不收）。
-- 自動收掉時被擋住的 session 的 agent 若其實還活著但不是 host 的子程序（例如 host 崩潰後留下的孤兒），第 4 點的快照檢查會擋下；快照沒有 pid 的（很舊的版本）查不到。
+- 自動收掉時被擋住的 session 的 agent 若其實還活著但不是 host 的子程序（例如 host 崩潰後留下的孤兒），第 4 點的快照檢查會擋下；快照沒有 pid 的（很舊的版本）查不到，所以有這種 session 時一律不自動收（第 4 點），只能手動重啟。完全沒有快照的 session 不算（舊模式開的，daemon 停時 agent 已跟著結束）。
+- 重複啟動的防護只在同一個 daemon 程序內；安裝程式與 daemon 同時啟動 host 仍靠 IgnoreNew 與 pipe 被佔時新 host 結束（§20.1）。
 - 面板重啟會結束該機所有 agent（同 Mac）；Windows 上 host 來不及送 shutdown，daemon 照「host 連線中斷」接回，期間最多等 30 秒。
 
 ## 21. 發版與自動更新（GM 2026-11-11）

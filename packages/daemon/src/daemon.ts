@@ -244,6 +244,8 @@ export interface DaemonDeps {
   hostProcesses?: HostProcessControl | null;
   /** 收掉 host 之後等它的程序出現的上限（毫秒；測試縮短）。 */
   hostStartWaitMs?: number;
+  /** 重連流程等「正在重新啟動 host」的上限（毫秒；測試縮短）。 */
+  hostStartingWaitMs?: number;
 }
 
 /** 拉起 session host 之後等它能連的時間。 */
@@ -262,6 +264,11 @@ const SESSION_HOST_RETURN_INTERVAL_MS = 30_000;
 const HOST_START_WAIT_MS = 15_000;
 /** 判定 host「已無法回應」：握手的時限。 */
 const HOST_UNRESPONSIVE_TIMEOUT_MS = 10_000;
+/**
+ * 重連流程等「正在重新啟動 host」的上限。重啟本身有各自的時限（程序清單 20 秒、結束 10 秒、/Run 後等 15 秒×2），
+ * 正常不會到；到了就當成卡住，重連流程自己啟動一次（工作排程器的 IgnoreNew 仍會擋重複）。
+ */
+const HOST_STARTING_WAIT_MS = 90_000;
 /** 輸入健康警示的固定文字（不帶使用者輸入內容）。 */
 const INPUT_STUCK_ALERT =
   '送給 session 的輸入連續沒有任何回應（連回顯都沒有），session host 的輸入可能失效。請到機器頁按「重啟 session host」（該機所有 agent 會結束一次，之後自動接回）。';
@@ -446,6 +453,14 @@ export class Daemon {
   /** 舊模式（確定沒有 host）時定期試著切回 host。 */
   private hostReturnTimer: NodeJS.Timeout | null = null;
   private restartingHost = false;
+  /**
+   * 正在重新啟動 session host（面板重啟、Windows 自動收掉）的那一次操作：結束舊 host、叫服務管理程式啟動、等程序出現。
+   * 進行中時重連流程（connectSessionHost）看到 host 不在不自己啟動，等它完成（或逾時）；第二個重啟要求共用同一個
+   * （同時觸發只 /Run 一次，§20.9）。
+   */
+  private hostStarting: Promise<boolean> | null = null;
+  /** 重連流程叫服務管理程式啟動 host（`launchSessionHost`）進行中：同時有兩個時共用同一次。 */
+  private hostLaunching: Promise<boolean> | null = null;
   /** 送了輸入卻完全沒輸出的偵測（事故 9，inputHealth.ts）。 */
   private readonly inputHealth: InputHealthMonitor;
   private recoveringHost = false;
@@ -696,9 +711,12 @@ export class Daemon {
     log.warn('使用者要求重啟 session host：該機所有 agent 會結束一次，之後接回');
     try {
       // Windows：schtasks /End 收不到 cmd 底下的 node（事故 6），自己找出 host 的 node 程序結束、再 /Run。
-      const ok = this.hostProcesses
-        ? await this.restartHostByProcesses(service, '使用者要求重啟')
-        : await (this.deps.restartSessionHost ?? restartSessionHost)(service);
+      // 重啟進行中重連流程不自己啟動 host（startingHostOnce），避免 /Run 兩次。
+      const ok = await this.startingHostOnce('使用者要求重啟', () =>
+        this.hostProcesses
+          ? this.restartHostByProcesses(service, '使用者要求重啟')
+          : (this.deps.restartSessionHost ?? restartSessionHost)(service),
+      );
       if (!ok) log.warn('重啟 session host 的指令失敗');
       if (ok && wasUnusable && !this.host) {
         // 原本不能用（協定不相容、證明不了身分）：舊 host 連同它的 agent 都結束了，被擋住的 session 照一般規則接回。
@@ -710,6 +728,69 @@ export class Daemon {
     } finally {
       this.restartingHost = false;
     }
+  }
+
+  /**
+   * 重新啟動 host 的操作同時只跑一個（§20.9）：已經有一個在跑就不再做、等它的結果。進行中時重連流程
+   * （connectSessionHost）看到 host 不在也不自己叫服務管理程式（waitHostStarting）。
+   * 只包「結束舊 host → 啟動 → 等程序出現」；之後的重連不能包進來（重連會等這個 promise，包進來就互等）。
+   */
+  private startingHostOnce(why: string, run: () => Promise<boolean>): Promise<boolean> {
+    if (this.hostStarting) {
+      log.info(`${why}：session host 已經在重新啟動中，不重複做，等那一次的結果`);
+      return this.hostStarting;
+    }
+    const starting: Promise<boolean> = Promise.resolve()
+      .then(run)
+      .catch((error: unknown) => {
+        log.warn(`${why}：重新啟動 session host 失敗：${errorMessage(error)}`);
+        return false;
+      })
+      .finally(() => {
+        if (this.hostStarting === starting) this.hostStarting = null;
+      });
+    this.hostStarting = starting;
+    return starting;
+  }
+
+  /**
+   * 重連流程要叫服務管理程式啟動 host 之前：有重啟正在進行就等它（最多 HOST_STARTING_WAIT_MS），不自己啟動；
+   * 回傳 true＝等過了（呼叫端不用再啟動）。沒有進行中的重啟回 false。
+   */
+  private async waitHostStarting(): Promise<boolean> {
+    const starting = this.hostStarting;
+    if (!starting) return false;
+    log.info('session host 正在重新啟動中：重連流程不另外啟動，等它完成');
+    let timer: NodeJS.Timeout | undefined;
+    const finished = await Promise.race([
+      starting.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(
+          () => resolve(false),
+          this.deps.hostStartingWaitMs ?? HOST_STARTING_WAIT_MS,
+        );
+        timer.unref();
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!finished) {
+      log.warn(
+        `等 session host 重新啟動超過 ${(this.deps.hostStartingWaitMs ?? HOST_STARTING_WAIT_MS) / 1000} 秒，重連流程自己啟動一次`,
+      );
+    }
+    return finished;
+  }
+
+  /** 重連流程叫服務管理程式啟動 host：重啟進行中就等它；同時有兩個重連要啟動時共用同一次。 */
+  private async launchHostForReconnect(service: string): Promise<void> {
+    if (await this.waitHostStarting()) return;
+    if (!this.hostLaunching) {
+      const launching = (this.deps.launchSessionHost ?? launchSessionHost)(service).finally(() => {
+        if (this.hostLaunching === launching) this.hostLaunching = null;
+      });
+      this.hostLaunching = launching;
+    }
+    await this.hostLaunching;
   }
 
   /**
@@ -780,7 +861,9 @@ export class Daemon {
    * session host 再重開（2026-11-20 Windows 事故：更早版本從舊路徑跑的 host 一直占著 pipe）。保守：
    * - 只在 Windows（有 hostProcesses）、有服務名稱、不是 off；
    * - 找不到 agent-board 的 host 程序（pipe 可能被別的程式占）不動；
-   * - host 有子程序（可能還養著 agent）或快照記的 agent 還在跑就不動——除非 host 本身已無法回應（10 秒內連握手都沒有）；
+   * - host 有子程序（可能還養著 agent）、快照記的 agent 還在跑、或有快照沒記 pid（很舊的版本，查不到）就不動——
+   *   除非 host 本身已無法回應（10 秒內連握手都沒有）；
+   * - 和面板重啟共用同一個「正在重新啟動 host」（startingHostOnce），同時觸發只結束、/Run 一次；
    * - 節流：兩次至少隔 10 分鐘、24 小時最多 3 次（記在 `<dataDir>/session-host-cleanup.json`，daemon 重啟也算），
    *   不會變成反覆重啟的迴圈。
    * 每一步都寫 log。回傳有沒有收掉並重開（呼叫端再連一次）。
@@ -824,6 +907,14 @@ export class Daemon {
         );
         return false;
       }
+      // 很舊的版本留下的快照沒有 pid／啟動時間：查不到那個 agent 還在不在，保守起見不收（§20.9）。
+      const unknown = this.idsWithUnknownAgent();
+      if (unknown.length > 0) {
+        log.warn(
+          `session host 不能用（${failure.message}），但有 ${unknown.length} 個 session 的快照沒有記 agent 的 pid（很舊的版本留下的），查不到 agent 還在不在，不自動收掉。等 session 停下後在機器頁按「重啟 session host」，或重新安裝並加 --restart-session-host。`,
+        );
+        return false;
+      }
     }
     try {
       recordCleanup(config.dataDir);
@@ -832,11 +923,8 @@ export class Daemon {
       log.warn(`記不下自動收掉 session host 的紀錄（${errorMessage(error)}），這次不動`);
       return false;
     }
-    return this.restartHostByProcesses(
-      service,
-      `session host 不能用（${failure.message}）${unresponsive ? '而且沒有回應' : '而且沒有 agent 掛在上面'}，自動收掉再重開`,
-      hosts,
-    );
+    const why = `session host 不能用（${failure.message}）${unresponsive ? '而且沒有回應' : '而且沒有 agent 掛在上面'}，自動收掉再重開`;
+    return this.startingHostOnce(why, () => this.restartHostByProcesses(service, why, hosts));
   }
 
   /** host 是否已無法回應：給 10 秒完成握手，還是逾時才算（忙一下的 host 不會被當成死掉）。 */
@@ -1000,6 +1088,19 @@ export class Daemon {
   }
 
   /**
+   * 還沒結束（在本機清單裡）、有快照但快照沒記 agent pid 的 session（很舊的版本留下的）：agent 還在不在查不到。
+   * 沒有快照的不算（舊模式的 session，daemon 停時 agent 已跟著結束）。
+   */
+  private idsWithUnknownAgent(): string[] {
+    return this.store.sessions
+      .map((s) => s.sessionId)
+      .filter((id) => {
+        const snapshot = readSnapshot(this.deps.config.dataDir, id);
+        return snapshot !== null && snapshot.agentPid === null;
+      });
+  }
+
+  /**
    * 這些 session 快照記的上一輪 agent 是否還在跑（一次查完，Windows 只開一次 PowerShell、不阻塞，審查 W1）。
    * 沒有快照的不在結果裡（＝沒在跑）。
    */
@@ -1082,7 +1183,8 @@ export class Daemon {
       if (probe === 'absent' && config.sessionHostService) {
         // host 沒在跑：叫服務管理程式拉起來（macOS launchctl kickstart），等它能連。kickstart 失敗也等：
         // 安裝程式換版時 host 正在 bootout／bootstrap，過一下就會回來。
-        await (this.deps.launchSessionHost ?? launchSessionHost)(config.sessionHostService);
+        // 面板重啟／自動收掉正在啟動 host 時不自己再啟動（§20.9：同時觸發只 /Run 一次）。
+        await this.launchHostForReconnect(config.sessionHostService);
         await retryUntil(Date.now() + waitMs);
       } else if (probe === 'absent' && waitOverrideMs !== undefined) {
         // host 斷線後的重連（例如 host 被重啟）：沒有服務名稱也等一下，服務管理程式可能正在重開它。
