@@ -316,10 +316,13 @@ describe('發布檔簽章（§21.13）', () => {
   });
 
   it('沒釘公鑰：照舊只驗 SHA-256（有沒有 .sig 都一樣）', async () => {
-    let { body, gh } = await check(release('0.2.0'), []);
+    const first = await check(release('0.2.0'), []);
+    let { body } = first;
     expect(body.canary).toBe('0.2.0');
     // 沒釘公鑰時 gh 指令和以前一樣，不抓 .sig（舊 Release 沒有這個檔）。
-    expect(gh.calls.find((c) => c[1] === 'download')!.join(' ')).not.toContain('SHA256SUMS.sig');
+    expect(first.gh.calls.find((c) => c[1] === 'download')!.join(' ')).not.toContain(
+      'SHA256SUMS.sig',
+    );
     await hub?.stop();
     hub = null;
     ({ body } = await check({ ...release('0.2.0'), sig: 'garbage' }, []));
