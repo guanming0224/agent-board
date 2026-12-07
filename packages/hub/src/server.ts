@@ -30,6 +30,7 @@ import { DEFAULT_TIMING, Hub, type Timing } from './hub';
 import { generateVapidKeys, webPushTransport, type PushTransport } from './push';
 import { AUTH_COOKIE, registerRest } from './rest';
 import { RELEASE_CHECK_INTERVAL_MS, type GhRunner } from './release';
+import type { ReleaseSigningKey } from './releaseSigning';
 import { runRetention, RETENTION_INTERVAL_MS } from './retention';
 import { Store } from './store';
 import type { AppVersion } from './version';
@@ -59,6 +60,8 @@ export interface HubOptions {
   gh?: GhRunner;
   releaseCheckIntervalMs?: number | null;
   version?: AppVersion;
+  /** 測試用：發布檔簽章的公鑰（§21.13）；正式啟動不給＝用釘在 repo 的公鑰。 */
+  releaseSigningKeys?: readonly ReleaseSigningKey[];
 }
 
 export interface RunningHub {
@@ -191,6 +194,7 @@ export function createHub(options: HubOptions): RunningHub {
             : dirname(options.dbPath),
       ...(options.gh ? { gh: options.gh } : {}),
       ...(options.version ? { version: options.version } : {}),
+      ...(options.releaseSigningKeys ? { signingKeys: options.releaseSigningKeys } : {}),
     },
   });
 

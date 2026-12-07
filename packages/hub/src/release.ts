@@ -42,6 +42,12 @@ import {
 } from '@agent-board/protocol';
 import { z } from 'zod';
 import { HttpError } from './errors';
+import {
+  PINNED_RELEASE_KEYS,
+  SIGNATURE_ASSET,
+  verifySumsSignature,
+  type ReleaseSigningKey,
+} from './releaseSigning';
 import type { Store } from './store';
 import type { AppVersion } from './version';
 
@@ -154,6 +160,8 @@ const StoredStats = z.object({
 const Verified = z.object({
   version: z.string(),
   verifiedAt: z.string(),
+  /** 驗過 SHA256SUMS.sig 的公鑰 id（§21.13）；null／沒有＝沒有驗簽（還沒釘公鑰時下載的）。只供參考。 */
+  signedBy: z.string().nullable().optional(),
   assets: z.record(
     z.string(),
     z.object({
@@ -212,6 +220,11 @@ export interface ReleaseDeps {
   notifyUpdateFailed(machineId: string, machineName: string, state: UpdateState): void;
   /** 連著的 daemon 回報的 session host 狀態（CONTRACTS §20.8）；不給＝都沒有。 */
   sessionHost?(machineId: string): { state: SessionHostState | null; restartSupported: boolean };
+  /**
+   * 發布檔簽章的公鑰（§21.13）；不給＝隨 hub 發布、釘在 repo 的 release-signing/public-keys.json。
+   * 只有測試會給；正式程式沒有任何設定或環境變數能換掉它。
+   */
+  signingKeys?: readonly ReleaseSigningKey[];
 }
 
 export class ReleaseManager {
@@ -730,18 +743,34 @@ export class ReleaseManager {
           '--clobber',
           '--pattern',
           'SHA256SUMS',
+          '--pattern',
+          SIGNATURE_ASSET,
           ...RELEASE_PLATFORMS.flatMap((p) => ['--pattern', releaseAssetName(version, p)]),
         ],
         { timeoutMs: GH_DOWNLOAD_TIMEOUT_MS },
       );
       if (result.code !== 0)
         return `gh release download: ${firstLine(result.stderr || result.stdout)}`;
-      let sums: Map<string, string>;
+      let sumsBytes: Buffer;
       try {
-        sums = parseSha256Sums(await readFile(join(temp, 'SHA256SUMS'), 'utf8'));
+        sumsBytes = await readFile(join(temp, 'SHA256SUMS'));
       } catch {
         return 'SHA256SUMS missing';
       }
+      // 簽章（§21.13）：釘了公鑰就一定要有 .sig 而且驗過，沒有退回只驗 SHA-256 的路（刪掉 .sig 不能降級）。
+      const keys = this.deps.signingKeys ?? PINNED_RELEASE_KEYS;
+      let signedBy: string | null = null;
+      if (keys.length > 0) {
+        let signature: string;
+        try {
+          signature = await readFile(join(temp, SIGNATURE_ASSET), 'utf8');
+        } catch {
+          return `${SIGNATURE_ASSET} missing (release signing is required by this hub)`;
+        }
+        signedBy = verifySumsSignature(sumsBytes, signature, keys);
+        if (!signedBy) return `${SIGNATURE_ASSET} invalid (not signed by a pinned release key)`;
+      }
+      const sums = parseSha256Sums(sumsBytes.toString('utf8'));
       const assets: Verified['assets'] = {};
       for (const platform of RELEASE_PLATFORMS) {
         const asset = releaseAssetName(version, platform);
@@ -760,7 +789,7 @@ export class ReleaseManager {
         assets[platform] = { asset, sha256: actual, size, ...modules };
       }
       if (Object.keys(assets).length === 0) return 'no release assets';
-      const verified: Verified = { version, verifiedAt: this.nowIso(), assets };
+      const verified: Verified = { version, verifiedAt: this.nowIso(), signedBy, assets };
       await writeFile(join(temp, 'verified.json'), `${JSON.stringify(verified, null, 2)}\n`, {
         mode: 0o600,
       });

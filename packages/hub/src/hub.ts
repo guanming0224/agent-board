@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { execGh, ReleaseManager, type GhRunner } from './release';
+import type { ReleaseSigningKey } from './releaseSigning';
 import { APP_VERSION, type AppVersion } from './version';
 import {
   agentOf,
@@ -390,7 +391,12 @@ export interface HubDeps {
   pushTransport: PushTransport;
   vapid: VapidKeys;
   /** 發版與自動更新（CONTRACTS §21）。dataDir null：不下載（測試、記憶體資料庫）。 */
-  release?: { dataDir: string | null; gh?: GhRunner; version?: AppVersion };
+  release?: {
+    dataDir: string | null;
+    gh?: GhRunner;
+    version?: AppVersion;
+    signingKeys?: readonly ReleaseSigningKey[];
+  };
 }
 
 /** 保留順序的聯集。 */
@@ -485,6 +491,7 @@ export class Hub {
       onTargetsChanged: () => this.sendReleaseTargets(),
       notifyUpdateFailed: (machineId, name, state) =>
         this.notifyUpdateFailed(machineId, name, state),
+      ...(deps.release?.signingKeys ? { signingKeys: deps.release.signingKeys } : {}),
       sessionHost: (machineId) => {
         const conn = this.daemonFor(machineId);
         return {

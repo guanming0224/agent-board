@@ -1,7 +1,7 @@
 // 發版與自動更新的 hub 端（CONTRACTS §21）：gh 查／下載／驗證、通道與目標、面板 API、協定相容、下載端點。
 // gh 一律是假的（GhRunner 或 PATH 上的假腳本），不打 GitHub。
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -23,6 +23,12 @@ import {
 } from '@agent-board/protocol';
 import { CLOSE_INCOMPATIBLE } from '../hub';
 import { execGh, nodeTooOld, type GhResult, type GhRunner } from '../release';
+import {
+  parseSigningKeys,
+  PINNED_RELEASE_KEYS,
+  verifySumsSignature,
+  type ReleaseSigningKey,
+} from '../releaseSigning';
 import { hello, startHub, until, type Peer, type TestHub } from './helpers';
 
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
@@ -31,6 +37,12 @@ interface FakeRelease {
   version: string;
   files: Record<string, string | Buffer>;
   sums?: string;
+  /** 用這把私鑰簽 SHA256SUMS，寫 SHA256SUMS.sig（§21.13）。 */
+  signWith?: KeyObject;
+  /** 簽的是這份內容（模擬攻擊者換掉 SHA256SUMS 但沿用舊的 .sig）；不給＝簽實際寫出的 SHA256SUMS。 */
+  signedSums?: string;
+  /** 直接寫這個當 SHA256SUMS.sig 的內容。 */
+  sig?: string;
 }
 
 /** 假 gh：記錄參數，依登入狀態與假 Release 回應；download 把檔案寫到 --dir。 */
@@ -67,6 +79,15 @@ function fakeGh(state: { missing?: boolean; loggedIn?: boolean; releases: FakeRe
           .map(([name, content]) => `${sha(content)}  ${name}`)
           .join('\n');
       writeFileSync(join(dir, 'SHA256SUMS'), `${sums}\n`);
+      if (release.signWith) {
+        const signed = Buffer.from(release.signedSums ?? `${sums}\n`);
+        writeFileSync(
+          join(dir, 'SHA256SUMS.sig'),
+          `${sign(null, signed, release.signWith).toString('base64')}\n`,
+        );
+      } else if (release.sig !== undefined) {
+        writeFileSync(join(dir, 'SHA256SUMS.sig'), release.sig);
+      }
       return ok();
     }
     return { code: 1, stdout: '', stderr: `unexpected ${args.join(' ')}`, missing: false };
@@ -88,10 +109,16 @@ afterEach(async () => {
   hub = null;
 });
 
-async function setup(gh: ReturnType<typeof fakeGh>, now?: () => Date) {
+async function setup(
+  gh: ReturnType<typeof fakeGh>,
+  now?: () => Date,
+  signingKeys: readonly ReleaseSigningKey[] = [],
+) {
   hub = await startHub({
     gh: gh.runner,
     releaseCheckIntervalMs: null,
+    // 預設不釘公鑰（不受 repo 裡的 public-keys.json 影響）；驗簽的測試自己給。
+    releaseSigningKeys: signingKeys,
     ...(now ? { now } : {}),
   });
   const cookie = await hub.setupOwner();
@@ -209,6 +236,122 @@ describe('檢查新版', () => {
       }
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('發布檔簽章（§21.13）', () => {
+  const keyPair = (id: string) => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const der = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    return { privateKey, entry: { id, publicKey: der } };
+  };
+  const main = keyPair('test-main');
+  const next = keyPair('test-next');
+  const other = keyPair('attacker');
+  const pinned = parseSigningKeys({ keys: [main.entry, next.entry] });
+
+  async function check(r: FakeRelease, keys: readonly ReleaseSigningKey[] = pinned) {
+    const gh = fakeGh({ releases: [r] });
+    const { hub, cookie } = await setup(gh, undefined, keys);
+    await hub.api('PATCH', '/api/releases/config', { cookie, body: { repo: 'acme/agent-board' } });
+    const res = await hub.api<ReleaseOverview>('POST', '/api/releases/check', { cookie });
+    return { hub, gh, cookie, body: res.body };
+  }
+
+  it('釘了公鑰＋正確簽章：照常進 cache、設 canary，verified.json 記是哪一把簽的', async () => {
+    const { hub, gh, body } = await check({ ...release('0.2.0'), signWith: main.privateKey });
+    expect(body.lastCheckError).toBeNull();
+    expect(body.canary).toBe('0.2.0');
+    const download = gh.calls.find((c) => c[1] === 'download')!;
+    expect(download.join(' ')).toContain('--pattern SHA256SUMS.sig');
+    const verified = JSON.parse(
+      readFileSync(join(hub.dir, 'release-cache', '0.2.0', 'verified.json'), 'utf8'),
+    ) as { signedBy: string };
+    expect(verified.signedBy).toBe('test-main');
+  });
+
+  it('換鑰：清單裡的第二把簽的也接受', async () => {
+    const { body } = await check({ ...release('0.2.0'), signWith: next.privateKey });
+    expect(body.canary).toBe('0.2.0');
+  });
+
+  it('沒有 SHA256SUMS.sig（攻擊者刪掉）：拒絕，不能降級成只驗 SHA-256', async () => {
+    const { body } = await check(release('0.2.0'));
+    expect(body.canary).toBeNull();
+    expect(body.cached).toEqual([]);
+    expect(body.lastCheckError).toContain('SHA256SUMS.sig missing');
+  });
+
+  it('不是釘住的公鑰簽的：拒絕，面板看得到原因', async () => {
+    const { hub, cookie, body } = await check({ ...release('0.2.0'), signWith: other.privateKey });
+    expect(body.canary).toBeNull();
+    expect(body.lastCheckError).toContain('SHA256SUMS.sig invalid');
+    const audit = await hub.api('GET', '/api/audit?action=release.fetch_failed', { cookie });
+    expect(JSON.stringify(audit.body)).toContain('SHA256SUMS.sig invalid');
+  });
+
+  it('成品與 SHA256SUMS 一起被換掉、沿用舊的 .sig：拒絕', async () => {
+    const original = release('0.2.0');
+    const originalSums = `${Object.entries(original.files)
+      .map(([name, content]) => `${sha(content)}  ${name}`)
+      .join('\n')}\n`;
+    const forged: FakeRelease = {
+      version: '0.2.0',
+      files: Object.fromEntries(Object.keys(original.files).map((name) => [name, `evil ${name}`])),
+      signWith: main.privateKey,
+      signedSums: originalSums,
+    };
+    const { body } = await check(forged);
+    expect(body.canary).toBeNull();
+    expect(body.lastCheckError).toContain('SHA256SUMS.sig invalid');
+  });
+
+  it('.sig 內容不是簽章（空的、亂碼、長度不對）：拒絕', async () => {
+    for (const sig of ['', 'not base64 !!', Buffer.alloc(32).toString('base64')]) {
+      const { body } = await check({ ...release('0.2.0'), sig });
+      expect(body.lastCheckError).toContain('SHA256SUMS.sig invalid');
+      await hub?.stop();
+      hub = null;
+    }
+  });
+
+  it('沒釘公鑰：照舊只驗 SHA-256（有沒有 .sig 都一樣）', async () => {
+    let { body } = await check(release('0.2.0'), []);
+    expect(body.canary).toBe('0.2.0');
+    await hub?.stop();
+    hub = null;
+    ({ body } = await check({ ...release('0.2.0'), sig: 'garbage' }, []));
+    expect(body.canary).toBe('0.2.0');
+  });
+
+  it('同一份簽章不能拿去當別的版本：舊版的 SHA256SUMS 沒有新版的成品名稱', async () => {
+    const old = release('0.1.0');
+    const oldSums = `${Object.entries(old.files)
+      .map(([name, content]) => `${sha(content)}  ${name}`)
+      .join('\n')}\n`;
+    const replay: FakeRelease = {
+      version: '0.9.0',
+      files: { ...old.files, ...release('0.9.0').files },
+      sums: oldSums.trimEnd(),
+      signWith: main.privateKey,
+    };
+    const { body } = await check(replay);
+    expect(body.canary).toBeNull();
+    expect(body.lastCheckError).toContain('not listed in SHA256SUMS');
+  });
+
+  it('公鑰檔：repo 裡的那份讀得起來；格式錯、不是 Ed25519 就丟錯（不會默默變成不驗）', () => {
+    expect(Array.isArray(PINNED_RELEASE_KEYS)).toBe(true);
+    expect(() => parseSigningKeys({})).toThrow();
+    expect(() => parseSigningKeys({ keys: [{ id: 'x', publicKey: 'AAAA' }] })).toThrow();
+    const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const ec = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    expect(() => parseSigningKeys({ keys: [{ id: 'ec', publicKey: ec }] })).toThrow(/Ed25519/);
+    const data = Buffer.from('abc\n');
+    const sig = sign(null, data, main.privateKey).toString('base64');
+    expect(verifySumsSignature(data, `  ${sig}\n`, pinned)).toBe('test-main');
+    expect(verifySumsSignature(Buffer.from('abd\n'), sig, pinned)).toBeNull();
+    expect(verifySumsSignature(data, sig, [])).toBeNull();
   });
 });
 

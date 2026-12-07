@@ -1,0 +1,4 @@
+{
+  "comment": "發布檔簽章的公鑰（CONTRACTS §21.13、docs/release-signing.md）。keys 空＝hub 只驗 SHA-256；有任何一把＝hub 下載新版時 SHA256SUMS.sig 必須用其中一把驗過。publicKey 是 Ed25519 SPKI DER 的 base64；用 scripts/release-signing-keygen.mjs 產生。",
+  "keys": []
+}

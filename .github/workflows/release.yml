@@ -1,7 +1,10 @@
 # 發版（CONTRACTS §21.1）：打 tag v<版本>（和根目錄 package.json 的 version 一致）後，
 # macos-14（darwin-arm64）與 windows-latest（win-x64）各建一份成品，附 SHA256SUMS 放到這個 tag 的 Release。
 # 只跑單元測試；e2e、smoke:release、test:install 在本機跑（要開瀏覽器、裝服務）。
-# 權限：預設唯讀，只有最後的 publish job 能寫（建 Release）；只用 GITHUB_TOKEN，不需要其他秘密。
+# 權限：預設唯讀，只有最後的 publish job 能寫（建 Release）；用 GITHUB_TOKEN。
+# 簽章（CONTRACTS §21.13、docs/release-signing.md）：publish 用 secret AGENT_BOARD_RELEASE_SIGNING_KEY（Ed25519 私鑰）
+# 簽合併後的 SHA256SUMS，產生 SHA256SUMS.sig 一起上傳。secret 不存在而 release-signing/public-keys.json 還是空的 → 警告、
+# 不產 .sig、照常發布；公鑰檔已經有公鑰卻沒有 secret（或對不上）→ 不發布（新 hub 會拒絕沒簽的版本）。
 # actions 釘 commit SHA（註解是對應的版本）。
 # Node 版本（CONTRACTS §21.10）：成品不自帶 Node；附的原生模組（node-pty、better-sqlite3、argon2）都是 N-API，
 # 不分 Node 版本，各機用自己的系統 Node（≥ package.json 的 engines）。建置用的 Node 只要符合 engines：
@@ -98,6 +101,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      # 只拿簽章腳本與公鑰檔（同一個 tag 的版本）。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: src
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            release-signing
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
@@ -111,6 +122,11 @@ jobs:
           rm SHA256SUMS.*
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
+      # 簽的是上一步合併、驗過的 SHA256SUMS（§21.13）。私鑰只在這一步的環境變數裡，腳本不寫檔、不印出來。
+      - name: 簽 SHA256SUMS
+        env:
+          AGENT_BOARD_RELEASE_SIGNING_KEY: ${{ secrets.AGENT_BOARD_RELEASE_SIGNING_KEY }}
+        run: node src/scripts/release-sign.mjs dist/SHA256SUMS
       # 先建草稿、全部上傳完才公開：hub 只看非草稿的 Release，不會拿到缺檔的版本。
       - name: 建立 Release（草稿）並上傳
         env:
@@ -119,5 +135,7 @@ jobs:
         working-directory: dist
         run: |
           gh release create "${GITHUB_REF_NAME}" --draft --verify-tag --title "${GITHUB_REF_NAME}" --notes "Agent Board ${GITHUB_REF_NAME}"
-          gh release upload "${GITHUB_REF_NAME}" agent-board-* SHA256SUMS --clobber
+          files=(agent-board-* SHA256SUMS)
+          [ -f SHA256SUMS.sig ] && files+=(SHA256SUMS.sig)
+          gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
           gh release edit "${GITHUB_REF_NAME}" --draft=false

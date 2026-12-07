@@ -223,6 +223,8 @@ export async function startHub(options: Partial<HubOptions> = {}): Promise<TestH
     webDir: null,
     passwordParams: FAST_PASSWORD,
     pushTransport: push.transport,
+    // 測試預設不釘發布檔簽章的公鑰（不受 repo 裡 release-signing/public-keys.json 的內容影響，§21.13）。
+    releaseSigningKeys: [],
     ...options,
     dbPath,
   });
