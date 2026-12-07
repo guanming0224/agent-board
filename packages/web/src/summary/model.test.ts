@@ -1,7 +1,7 @@
 // 摘要頁的計算（CONTRACTS §33）。
 import { describe, expect, it } from 'vitest';
 import type { Summary, UsageReport } from '@agent-board/protocol';
-import { summaryTotals, summaryWindow, tokensByZone, zoneQuiet } from './model';
+import { summaryTotals, summaryWindow, timeZoneMismatches, tokensByZone, zoneQuiet } from './model';
 
 describe('摘要的時間範圍', () => {
   it('今天＝本機 0 點起；近 7 天＝6 天前 0 點起；to 多一分鐘', () => {
@@ -80,5 +80,23 @@ describe('合計與沒有動靜', () => {
     expect(zoneQuiet(zone(), 0)).toBe(true);
     expect(zoneQuiet(zone(), 5)).toBe(false);
     expect(zoneQuiet(zone({ teams: [{ teamId: 't', name: 'T', tasksDone: 0 }] }), 0)).toBe(true);
+  });
+});
+
+describe('timeZoneMismatches（用量時區和瀏覽器不同的機器）', () => {
+  const machine = (name: string, timeZone: string | null, state = 'detail') =>
+    ({ machineId: name, name, online: true, state, timeZone }) as never;
+  it('只列有細項、有時區、而且和瀏覽器不同的', () => {
+    const report = {
+      machines: [
+        machine('mac', 'Asia/Taipei'),
+        machine('win', 'America/Los_Angeles'),
+        machine('old', 'Europe/London', 'old_daemon'),
+        machine('none', null),
+      ],
+    } as never;
+    expect(timeZoneMismatches(report, 'Asia/Taipei')).toEqual([
+      { name: 'win', timeZone: 'America/Los_Angeles' },
+    ]);
   });
 });

@@ -76,3 +76,18 @@ export const zoneQuiet = (zone: Summary['zones'][number], tokens: number): boole
   zone.trouble.length === 0 &&
   zone.teams.every((t) => t.tasksDone === 0) &&
   tokens === 0;
+
+/**
+ * 用量日期和瀏覽器的「今天」不同時區的機器（2026-12-07）：token 是各機器以自己時區的日期記的，
+ * 時區不同時「今天」的 token 可能差幾小時。只列有細項、有回報時區、而且和瀏覽器不同的。
+ */
+export function timeZoneMismatches(
+  report: UsageReport,
+  browserTimeZone: string,
+): { name: string; timeZone: string }[] {
+  return report.machines.flatMap((m) =>
+    m.state === 'detail' && m.timeZone && m.timeZone !== browserTimeZone
+      ? [{ name: m.name, timeZone: m.timeZone }]
+      : [],
+  );
+}

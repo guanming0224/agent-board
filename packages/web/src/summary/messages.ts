@@ -36,6 +36,9 @@ export const zhTW: Record<string, string> = {
   'summary.outside': '中控台外的 session（不在任何分頁）',
   'summary.truncated': '紀錄太多，只讀了前一部分，數字可能偏少。',
   'summary.unattributed': '另有 {n} 筆紀錄的 session 或團隊已經刪掉，沒算進任何分頁。',
+  'summary.tzMismatch':
+    '注意：{machines} 的 token 用它自己的時區算日期，和這個瀏覽器（{browser}）不同，「今天」的 token 可能差幾小時。',
+  'summary.sep': '、',
   'summary.foot':
     '新開、結束看 session 的建立與結束時間；封存看操作紀錄（之後還原的也算）；等你決定是權限、計畫、問題的請求次數；完成的任務是審查通過或拖到「完成」。token 依 session 所在的分頁拆，日期用各台機器的時區，和用量詳情同一份資料。',
 };
@@ -77,6 +80,9 @@ export const en: Record<string, string> = {
   'summary.truncated': 'Too many records; only the first part was read, so numbers may be low.',
   'summary.unattributed':
     '{n} more records belong to sessions or teams that were deleted and are not counted in any workspace.',
+  'summary.tzMismatch':
+    'Note: tokens on {machines} are dated in that machine’s time zone, not this browser’s ({browser}), so “today” may be off by a few hours.',
+  'summary.sep': ', ',
   'summary.foot':
     'Started and Ended use session start and end times; Archived uses the audit log (later restores still count); Needed you counts permission, plan and question requests; Tasks done means passed review or moved to Done. Tokens are split by the session’s workspace, with dates in each machine’s time zone — the same data as Usage.',
 };

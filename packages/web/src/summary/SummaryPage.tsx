@@ -15,6 +15,7 @@ import { useViewsUi } from '../views/uiStore';
 import {
   summaryTotals,
   summaryWindow,
+  timeZoneMismatches,
   tokensByZone,
   usagePeriod,
   zoneQuiet,
@@ -275,7 +276,24 @@ function Detail({
         </p>
       )}
       <p className="hint summary-foot">{t('summary.foot')}</p>
+      {usage.state === 'ready' && <TimeZoneNote report={usage.data} />}
     </>
+  );
+}
+
+/** 有機器的用量時區和瀏覽器不同：說「今天」的 token 可能差幾小時。 */
+function TimeZoneNote({ report }: { report: UsageReport }) {
+  const t = useT();
+  const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const list = timeZoneMismatches(report, browser);
+  if (list.length === 0) return null;
+  return (
+    <p className="hint" data-testid="summary-tz">
+      {t('summary.tzMismatch', {
+        machines: list.map((m) => `${m.name} (${m.timeZone})`).join(t('summary.sep')),
+        browser,
+      })}
+    </p>
   );
 }
 
