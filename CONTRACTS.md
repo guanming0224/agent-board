@@ -1701,12 +1701,13 @@ GM：想一眼看今天／這週各分頁發生了什麼。**只整理既有資�
 - 程式 `canvas/waitLine.ts`（純函式，`waitLine.test.ts`）；e2e `expanded.spec.ts` 一則。
 - **時區提醒**（2026-12-07）：token 是各機器以自己時區的日期記的。有機器（有細項、有回報時區）和瀏覽器時區不同時，頁尾多一行「注意：{機器}（時區）的 token 用它自己的時區算日期…『今天』的 token 可能差幾小時」（`summary-tz`，`summary/model.ts` 的 `timeZoneMismatches`）。只提醒、不換算：daemon 只送日期粒度的細項，換算要改 daemon（未做）。
 
-## 34. 新版提示（GM 2026-12-06）
+## 34. 新版提示（GM 2026-12-06；2026-12-07 改判斷方式）
 
 hub 換版後，開著的頁面還在跑舊的網頁程式（hub 換版不會讓瀏覽器重新載入），看起來像沒更新。
 
-- 網頁和 hub 是同一份發布檔，所以以 hub 的 `GET /api/health`（不需登入）回的 `buildId` 當網頁的版本。開頁時記下一次；之後 **WebSocket 斷線後接回**（hub 換版一定會重啟）、**分頁切回前景**（`visibilitychange`）、**每 10 分鐘** 再問一次。
-- `buildId` 和開頁時不同 → 畫面底部置中顯示「有新版 {version}，重新載入才會用新版。」＋「重新載入」（`location.reload()`）＋「稍後」。所有畫面（畫布、展開頁、手機頁、登入頁）都看得到。
+- **判斷**：這頁載入的 module script（打包後是 `/assets/index-<內容雜湊>.js`；開發模式另有 `/@vite/client`）都不在 hub 現在的 `GET /index.html`（no-store）裡 → 有新版。不靠開頁時記下的版本，所以**開頁時剛好連不到 hub、回來時已經換版也照樣提示**（12/06 第一版用開頁時記的 `/api/health` buildId，會漏這種情況）。回應裡找不到 module script（不是首頁）、問不到都不算。
+- **何時問**：開頁、WebSocket 斷線後接回（hub 換版一定會重啟）、分頁切回前景（`visibilitychange`）、每 10 分鐘。正在問時又被叫就問完再問一次。
+- **顯示**：畫面底部置中「有新版 {version}，重新載入才會用新版。」＋「重新載入」（`location.reload()`）＋「稍後」；版本號另外問 `GET /api/health`（不需登入），問不到就寫「有新版，重新載入才會用新版。」。所有畫面（畫布、展開頁、手機頁、登入頁）都看得到。
 - **不自動重新載入**：打到一半的字、終端機捲動位置會不見，由使用者決定時機。
-- 「稍後」只對那一個 buildId 有效；hub 再換一版會再提示。問不到（hub 重啟中、demo 的開發伺服器）就維持原狀、不提示。
-- 程式：`packages/web/src/shared/newVersion.ts`、`newVersionModel.ts`、`views/NewVersionBar.tsx`；測試 `newVersion.test.ts`、`e2e/new-version.spec.ts`（掛在 canvas.config）。
+- 「稍後」只對那一個新主程式有效；hub 再換一版會再提示。已經發現的新版不會因為之後問不到而收掉。
+- 程式：`packages/web/src/shared/newVersion.ts`、`newVersionModel.ts`（純函式 `moduleScripts`、`newerBundle`）、`views/NewVersionBar.tsx`；測試 `newVersion.test.ts`、`e2e/new-version.spec.ts`（掛在 canvas.config）。

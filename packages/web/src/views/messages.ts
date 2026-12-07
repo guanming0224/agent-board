@@ -154,6 +154,7 @@ registerMessages('zh-TW', {
   'views.retry': '再試一次',
   'views.stale': '連不到 hub，畫面停在 {time}。恢復後會自動接回，這段時間不能送指令。',
   'views.newVersion.text': '有新版 {version}，重新載入才會用新版。',
+  'views.newVersion.textNoVersion': '有新版，重新載入才會用新版。',
   'views.newVersion.reload': '重新載入',
   'views.newVersion.later': '稍後',
   'views.error.board': '讀不到 session 清單：{detail}。確認 hub 有在跑，再按「再試一次」。',
@@ -322,6 +323,7 @@ registerMessages('en', {
   'views.loading': 'Loading',
   'views.retry': 'Try again',
   'views.newVersion.text': 'Version {version} is available. Reload to use it.',
+  'views.newVersion.textNoVersion': 'A new version is available. Reload to use it.',
   'views.newVersion.reload': 'Reload',
   'views.newVersion.later': 'Later',
   'views.stale':

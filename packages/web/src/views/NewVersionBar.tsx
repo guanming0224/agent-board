@@ -10,10 +10,14 @@ export function NewVersionBar() {
   const dismissed = useNewVersion((s) => s.dismissed);
   const dismiss = useNewVersion((s) => s.dismiss);
   useEffect(() => startNewVersionWatch(), []);
-  if (!available || available.buildId === dismissed) return null;
+  if (!available || available.key === dismissed) return null;
   return (
     <div className="new-version" role="status" data-testid="new-version">
-      <span>{t('views.newVersion.text', { version: available.version })}</span>
+      <span>
+        {available.version
+          ? t('views.newVersion.text', { version: available.version })
+          : t('views.newVersion.textNoVersion')}
+      </span>
       <button
         type="button"
         className="sm primary"
