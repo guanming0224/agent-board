@@ -22,7 +22,9 @@ const LIMIT = "You've hit your limit · resets 3pm (UTC)";
 /** 進入限流的時間：當天 14:00 UTC，重置 15:00，預定 15:01 送。 */
 const LIMITED_AT = '2026-11-06T14:00:00.000Z';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const TIMING = { handoffEnterDelayMs: 20, heartbeatMs: 40, notifyWindowMs: 60 };
+// 心跳也是 hub 判斷 daemon 還活著的間隔（一輪沒回 pong 就斷線）：太短的話機器忙時假 daemon 會被斷線、
+// session 變離線，自動接續就等不到。250ms 夠快（排定時間到了靠心跳 tick 觸發），也不會誤斷。
+const TIMING = { handoffEnterDelayMs: 20, heartbeatMs: 250, notifyWindowMs: 60 };
 
 let now = new Date(LIMITED_AT);
 

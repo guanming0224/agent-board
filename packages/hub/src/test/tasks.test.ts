@@ -131,6 +131,13 @@ const inputsTo = (daemon: Peer, sessionId: string) =>
 const textsTo = (daemon: Peer, sessionId: string) =>
   inputsTo(daemon, sessionId).filter((data) => data !== '\r');
 
+/**
+ * 送完整的幾則（文字＋Enter）。hub 打完字隔 handoffEnterDelayMs 才按 Enter、按之前會再確認對方還在等輸入；
+ * 測試若只等到文字就回報「開始工作」，機器忙時會搶在 Enter 之前，hub 就不按（這是正確行為）。所以等 Enter。
+ */
+const sentTo = (daemon: Peer, sessionId: string) =>
+  inputsTo(daemon, sessionId).filter((data) => data === '\r').length;
+
 const newTask = async (t: Board, title: string, owner: string | null = t.bd): Promise<Task> => {
   const res = await hub.api('POST', `/api/teams/${t.teamId}/tasks`, {
     cookie: t.cookie,
@@ -262,7 +269,7 @@ describe('task automation (full loop)', () => {
     // 負責人做完：改了檔案、回覆帶完成標記 → 待審查，送給審查。
     sendEvent(t.daemon, t.bd, 'file.changed', { path: '/r/login.ts' });
     stop(t.daemon, t.bd, 'Work is complete. [完成 #1] Fixed the redirect loop. More details.');
-    await until(() => textsTo(t.daemon, t.rv).length === 1, 'review sent');
+    await until(() => sentTo(t.daemon, t.rv) === 1, 'review sent');
     expect(textsTo(t.daemon, t.rv)[0]).toBe(
       '[Review #1] Task: Fix the redirect | Summary: Fixed the redirect loop. | Detected file edits: /r/login.ts | Branch: ab/BD1 | Reply with [通過 #1] or [退回 #1] followed by the reason. Do not write either marker before you decide.',
     );
@@ -277,7 +284,7 @@ describe('task automation (full loop)', () => {
       t.rv,
       'Looked at it. [退回 #1] Missing a test for mobile Safari. Otherwise fine.',
     );
-    await until(() => textsTo(t.daemon, t.bd).length === 2, 'reject sent to owner');
+    await until(() => sentTo(t.daemon, t.bd) === 2, 'reject sent to owner');
     expect(textsTo(t.daemon, t.bd)[1]).toBe(
       '[Task #1] Sent back by review: Missing a test for mobile Safari. | Task: Fix the redirect | When this task is finished, reply with [完成 #1] and a one-sentence summary. Do not write that marker before then.',
     );
@@ -288,7 +295,7 @@ describe('task automation (full loop)', () => {
     await work(t.daemon, t.bd);
     sendEvent(t.daemon, t.bd, 'file.changed', { path: '/r/login.test.ts' });
     stop(t.daemon, t.bd, '[完成 #1] Added the mobile test.');
-    await until(() => textsTo(t.daemon, t.rv).length === 2, 'second review');
+    await until(() => sentTo(t.daemon, t.rv) === 2, 'second review');
     expect(textsTo(t.daemon, t.rv)[1]).toContain(
       'Summary: Added the mobile test. | Detected file edits: /r/login.test.ts |',
     );
@@ -343,10 +350,10 @@ describe('task automation (full loop)', () => {
     const task = await newTask(t, 'Fix the redirect');
     await patchTask(t, task.id, { column: 'doing' });
     for (let round = 1; round <= 3; round += 1) {
-      await until(() => textsTo(t.daemon, t.bd).length === round, `owner prompt ${round}`);
+      await until(() => sentTo(t.daemon, t.bd) === round, `owner prompt ${round}`);
       await work(t.daemon, t.bd);
       stop(t.daemon, t.bd, `[完成 #1] Attempt ${round}.`);
-      await until(() => textsTo(t.daemon, t.rv).length === round, `review ${round}`);
+      await until(() => sentTo(t.daemon, t.rv) === round, `review ${round}`);
       await work(t.daemon, t.rv);
       stop(t.daemon, t.rv, `[退回 #1] Still wrong (${round}).`);
       await until(() => taskNow(task.id).rejectCount === round, `reject ${round}`);
@@ -374,7 +381,7 @@ describe('task automation (full loop)', () => {
     expect(taskNow(task.id).column).toBe('review');
     const moved = await patchTask(t, task.id, { column: 'doing' });
     expect(moved).toMatchObject({ needsUser: false, rejectCount: 3 });
-    await until(() => textsTo(t.daemon, t.bd).length === 4, 'resent after the person decided');
+    await until(() => sentTo(t.daemon, t.bd) === 4, 'resent after the person decided');
   });
 
   it('coalesced: the reject limit is listed in the summary with the task number, without content', async () => {
@@ -386,10 +393,10 @@ describe('task automation (full loop)', () => {
     const task = await newTask(t, 'Fix the redirect');
     await patchTask(t, task.id, { column: 'doing' });
     for (let round = 1; round <= 3; round += 1) {
-      await until(() => textsTo(t.daemon, t.bd).length === round, `owner prompt ${round}`);
+      await until(() => sentTo(t.daemon, t.bd) === round, `owner prompt ${round}`);
       await work(t.daemon, t.bd);
       stop(t.daemon, t.bd, `[完成 #1] Attempt ${round}.`);
-      await until(() => textsTo(t.daemon, t.rv).length === round, `review ${round}`);
+      await until(() => sentTo(t.daemon, t.rv) === round, `review ${round}`);
       await work(t.daemon, t.rv);
       stop(t.daemon, t.rv, `[退回 #1] Still wrong (${round}).`);
       await until(() => taskNow(task.id).rejectCount === round, `reject ${round}`);
@@ -430,10 +437,10 @@ describe('task automation (full loop)', () => {
     const one = await newTask(t, 'One');
     const two = await newTask(t, 'Two');
     await patchTask(t, one.id, { column: 'doing' });
-    await until(() => textsTo(t.daemon, t.bd).length === 1, 'first prompt');
+    await until(() => sentTo(t.daemon, t.bd) === 1, 'first prompt');
     await work(t.daemon, t.bd);
     await patchTask(t, two.id, { column: 'doing' });
-    await until(() => textsTo(t.daemon, t.bd).length === 2, 'second prompt');
+    await until(() => sentTo(t.daemon, t.bd) === 2, 'second prompt');
     expect(textsTo(t.daemon, t.bd)[1]).toMatch(/^\[Task #2\] Two/);
     await work(t.daemon, t.bd);
 
@@ -461,7 +468,7 @@ describe('task automation (full loop)', () => {
     const two = await newTask(t, 'Two', t.bd2);
     await patchTask(t, one.id, { column: 'doing' });
     await patchTask(t, two.id, { column: 'doing' });
-    await until(() => textsTo(t.daemon, t.bd2).length === 1, 'bd2 prompt');
+    await until(() => sentTo(t.daemon, t.bd2) === 1, 'bd2 prompt');
     await work(t.daemon, t.bd);
     await work(t.daemon, t.bd2);
     stop(t.daemon, t.bd, '[完成 #1] One.');
@@ -477,7 +484,7 @@ describe('task automation (full loop)', () => {
     const t = await board({ reviewers: 0 });
     const task = await newTask(t, 'Solo');
     await patchTask(t, task.id, { column: 'doing' });
-    await until(() => textsTo(t.daemon, t.bd).length === 1, 'prompt');
+    await until(() => sentTo(t.daemon, t.bd) === 1, 'prompt');
     await work(t.daemon, t.bd);
     stop(t.daemon, t.bd, '[完成 #1] Solo done.');
     await until(() => taskNow(task.id).column === 'review', 'in review');
@@ -494,12 +501,12 @@ describe('task automation (full loop)', () => {
     const t = await board();
     const task = await newTask(t, 'Manual');
     await patchTask(t, task.id, { column: 'doing' });
-    await until(() => textsTo(t.daemon, t.bd).length === 1, 'prompt');
+    await until(() => sentTo(t.daemon, t.bd) === 1, 'prompt');
     await work(t.daemon, t.bd);
     stop(t.daemon, t.bd, 'I think it works now. Not sure about Safari.');
     await pause(30);
     await patchTask(t, task.id, { column: 'review' });
-    await until(() => textsTo(t.daemon, t.rv).length === 1, 'review');
+    await until(() => sentTo(t.daemon, t.rv) === 1, 'review');
     expect(textsTo(t.daemon, t.rv)[0]).toContain('Summary: I think it works now.');
   });
 });

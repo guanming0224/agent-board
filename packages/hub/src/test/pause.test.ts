@@ -422,7 +422,8 @@ describe('全部暫停：擋自動送字', () => {
     const LIMIT = "You've hit your limit · resets 3pm (UTC)";
     const LIMITED_AT = '2026-11-06T14:00:00.000Z';
     let now = new Date(LIMITED_AT);
-    const b = await board({ now: () => now, timing: { heartbeatMs: 40 } });
+    // 心跳＝存活檢查間隔，太短在機器忙時會把假 daemon 斷線（見 autoContinue.test.ts）。
+    const b = await board({ now: () => now, timing: { heartbeatMs: 250 } });
     await hub.api('PATCH', '/api/settings', { cookie: b.cookie, body: { autoContinue: true } });
     const id = await start(b, 'BD1', 'running');
     const limited = (inputReady?: boolean) =>
