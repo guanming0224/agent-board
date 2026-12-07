@@ -1060,6 +1060,20 @@ GM 不需要「canary 跑滿 24 小時才升 stable」的規定，改成設定�
   - 最可能（推測）：筆電在下載期間進入 Modern Standby（螢幕關、闔蓋、閒置）或省電模式，背景程序的網路被暫停幾分鐘；或防毒即時掃描讓寫檔卡很久（背壓 → 不讀 socket）。Taildrop 是系統服務 tailscaled 做的、而且當時 GM 正在用筆電，所以不受影響。
   - 下次怎麼確認：daemon log 每次嘗試的結束原因（停滯還是連線錯誤代碼）、最久一次寫檔（毫秒）、時間點；Windows 上對照 `Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'}`（Modern Standby 進出）或 `powercfg /sleepstudy` 的時間。停滯時間和待命時間重疊＝待命；最久寫檔很大＝防毒／磁碟。
 
+### 21.13 發布檔簽章（2026-12-07）
+
+起因：GitHub 帳號或 repo 被入侵就能發假版本，`SHA256SUMS` 也一起被換掉，hub 只驗 SHA-256 擋不住。啟用步驟與限制給 GM 看的版本在 `docs/release-signing.md`。
+
+- **格式**：Ed25519（`node:crypto`，不加相依）。簽的是 publish job 合併、`sha256sum -c` 過的 `SHA256SUMS` 的原始位元組；`SHA256SUMS.sig` 是 64 位元組簽章的 base64 一行，和成品一起上傳到 Release（先草稿、全部上傳完才公開，同 21.3）。
+- **公鑰釘在 repo**：`release-signing/public-keys.json`（`{ keys: [{ id, publicKey }] }`，publicKey 是 SPKI DER 的 base64；可放多把，任一把驗過就算，換鑰用）。hub 打包時把它編進去（`hub/src/releaseSigning.ts` 的 `PINNED_RELEASE_KEYS`）；**沒有任何設定、環境變數、資料庫欄位能換掉或關掉它**（`ReleaseDeps.signingKeys` 只有測試給）。檔案格式錯、不是 Ed25519 → 載入時丟錯，不會默默當成空清單。
+- **hub**（`ReleaseManager.download`）：`keys` 非空時 `gh release download` 才多 `--pattern SHA256SUMS.sig`。`keys` 空＝還沒啟用，gh 指令和以前完全一樣、照舊只驗 SHA-256（不抓也不看 `.sig`）。`keys` 非空：讀 SHA256SUMS 的位元組 → 沒有 `.sig` → `SHA256SUMS.sig missing (release signing is required by this hub)`；不是 base64、長度不是 64、任一把都驗不過 → `SHA256SUMS.sig invalid (not signed by a pinned release key)`；兩者都走既有的失敗路徑（不進 cache、不改 canary、`lastCheckError` 面板看得到、audit `release.fetch_failed`、退避）。驗過之後才照舊比對各成品的 SHA-256。`verified.json` 多 `signedBy`（公鑰 id；沒驗簽是 null，只供參考）。**沒有降級路徑**：攻擊者刪掉 `.sig`、或換掉成品與 `SHA256SUMS` 沿用舊 `.sig`，都被拒絕。舊版的「`SHA256SUMS`＋`.sig`」不能拿來當新 tag：新版的成品名稱（含版本）不在舊 SHA256SUMS 裡 → `not listed in SHA256SUMS`。
+- **workflow**（`release.yml` publish）：checkout（只取 `scripts`、`release-signing`，`persist-credentials: false`）→ 合併 SHA256SUMS → `node src/scripts/release-sign.mjs dist/SHA256SUMS`，私鑰從 secret `AGENT_BOARD_RELEASE_SIGNING_KEY`（PKCS#8 PEM）放進這一步的環境變數，腳本不寫私鑰檔、不印出來。沒有 secret 而公鑰檔是空的 → `::warning::`、不產 `.sig`、照常發布（啟用前的現況）；公鑰檔非空卻沒有 secret、或簽出來的對不上公鑰檔任何一把 → 失敗、不發布（不會發出新 hub 不收的版本）。有 secret 而公鑰檔是空的 → 產 `.sig`、警告裡印出這把私鑰對應的公鑰（啟用前核對用）。上傳時有 `.sig` 才帶上。
+- **產生金鑰**：`scripts/release-signing-keygen.mjs --out <路徑> [--id <id>] [--add]`：私鑰寫到 `--out`（600、`wx` 不覆蓋、路徑在 repo 裡就拒絕），公鑰印出來，`--add` 寫進公鑰檔。Claude 不產生正式金鑰、不碰 secret。
+- **只保護 hub 下載新版這一段**：daemon 向 hub 下載仍只驗 hub 給的 SHA-256（21.3）；`install.sh`／`install.ps1`、`install.sh --from` 不驗簽章。啟用前已在 `release-cache` 的版本不重新檢查。第一個釘了公鑰的 hub 本身靠的是既有的 gh＋SHA-256（信任起點，見 `docs/release-signing.md`「限制」）。私鑰放在 GitHub secret，能改 workflow 的人（整個帳號被接管）仍能簽；簽章擋的是只換了 Release 檔案／只有發 Release 權限的情況。
+- **相容性**：協定、schema 不變。舊 hub 不下載也不看 `.sig`。啟用後的 hub 遇到沒簽章的新 Release 一律拒絕，所以公鑰一旦 commit，之後每一版都要有 secret（workflow 會擋）。
+- **測試**：`hub/src/test/release.test.ts`「發布檔簽章」（正確簽章過、換鑰第二把也過、缺 `.sig`、別把鑰匙簽的、成品與 SHA256SUMS 一起被換、`.sig` 亂碼／長度不對、沒釘公鑰照舊、舊簽章不能當新版、公鑰檔格式錯丟錯；金鑰都在測試裡臨時產生，`startHub` 預設不釘公鑰）；`scripts/release-signing.test.mjs`（keygen 權限 600、不覆蓋、不印私鑰、拒絕 repo 內路徑、`--add`；release-sign 的五種情況；`test:install` 與 CI 的 check job 跑）。
+- **未驗證**：釘了公鑰而 Release 沒有 `SHA256SUMS.sig` 時，真的 gh 是報錯還是只少下載那個檔，沒用真 gh 跑過——兩種都會被拒絕（gh 失敗或 `.sig missing`），結果相同；還沒釘公鑰時不抓 `.sig`，不受影響（12/07 改）。workflow 的簽章步驟沒有在 GitHub 上跑過（本機跑過腳本與上傳檔案清單的 bash）。
+
 ## 22. Codex 第二輪：Codex 用量、Codex 派工、交叉審查（GM 2026-11-12）
 
 規格與 GM 決策：`docs/codex-round2-spec.md`。三件事照 §6 的順序做。原則不變：**中控台不呼叫 LLM**；交叉審查是 daemon 在 GM 或隊長明確要求時開使用者自己登入的官方 CLI（`claude -p`、`codex exec`），吃使用者自己的訂閱額度（界線見 22.3.6、`docs/no-llm-review.md`「交叉審查」）。不讀、不複製 `~/.claude` 與 `~/.codex/auth.json`；不改 `~/.codex`，Codex 的設定一律在啟動時用 `-c` 帶入。
