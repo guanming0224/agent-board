@@ -35,6 +35,8 @@ export function IdleSection({ phone = false }: { phone?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const [archivedCount, setArchivedCount] = useState(0);
+  // 上一次沒封存成功的（GM 2026-12-07：可以一鍵重試，不用重新勾）。
+  const [failed, setFailed] = useState<readonly string[]>([]);
 
   const items = useMemo(
     () =>
@@ -62,12 +64,11 @@ export function IdleSection({ phone = false }: { phone?: boolean }) {
     });
   const allPicked = selectable.length > 0 && chosen.length === selectable.length;
 
-  const archive = async () => {
-    const ids = chosen.map((item) => item.session.id);
+  const archive = async (ids: readonly string[]) => {
     setConfirm(false);
     setBusy(true);
     setNote({ text: t('idle.busy') });
-    const failures: string[] = [];
+    const failures: { id: string; error: string }[] = [];
     let done = 0;
     // 逐一呼叫既有的單筆 API（沒有批次 API；不新增後端行為）。
     for (const id of ids) {
@@ -75,16 +76,21 @@ export function IdleSection({ phone = false }: { phone?: boolean }) {
         await backend.updateSession(id, { archived: true });
         done += 1;
       } catch (e) {
-        failures.push(errorText(e));
+        failures.push({ id, error: errorText(e) });
       }
     }
     setBusy(false);
-    setPicked(new Set());
-    setArchivedCount(done);
+    // 失敗的留著勾選，也可以直接按「重試」。
+    setPicked(new Set(failures.map((f) => f.id)));
+    setFailed(failures.map((f) => f.id));
+    setArchivedCount((n) => n + done);
+    const names = failures
+      .map((f) => sessions.find((x) => x.id === f.id)?.name ?? f.id)
+      .join(t('idle.sep'));
     setNote(
       failures.length > 0
         ? {
-            text: t('idle.failed', { n: failures.length, detail: failures[0]! }),
+            text: t('idle.failed', { n: failures.length, names, detail: failures[0]!.error }),
             tone: 'err',
           }
         : null,
@@ -92,6 +98,8 @@ export function IdleSection({ phone = false }: { phone?: boolean }) {
     // 交接規則可能被 hub 暫停了，畫布上的線要跟著變。
     if (done > 0) refreshTeams(backend).catch(() => {});
   };
+  // 重試只送現在仍然閒置、可以封存的（期間被別處封存或動起來的就不送）。
+  const retryIds = failed.filter((id) => selectable.some((item) => item.session.id === id));
 
   const stopping = chosen.filter((item) => stopsOnArchive(item.session)).length;
   const touch = phone ? ' touch' : '';
@@ -128,6 +136,17 @@ export function IdleSection({ phone = false }: { phone?: boolean }) {
         </p>
       )}
       <Msg note={note} />
+      {!busy && retryIds.length > 0 && note?.tone === 'err' && (
+        <button
+          type="button"
+          className={`sm${touch}`}
+          disabled={!connected}
+          onClick={() => void archive(retryIds)}
+          data-testid="idle-retry"
+        >
+          {t('idle.retry', { n: retryIds.length })}
+        </button>
+      )}
       {open && items.length > 0 && (
         <div id="idle-body">
           <p className="hint">{t('idle.hint', { days })}</p>
@@ -205,7 +224,7 @@ export function IdleSection({ phone = false }: { phone?: boolean }) {
             <button
               type="button"
               className={stopping > 0 ? 'danger' : 'primary'}
-              onClick={() => void archive()}
+              onClick={() => void archive(chosen.map((item) => item.session.id))}
               data-testid="idle-confirm-do"
             >
               {stopping > 0 ? t('idle.confirm.stopAndDo') : t('idle.confirm.do')}

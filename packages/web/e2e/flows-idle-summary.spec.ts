@@ -106,6 +106,36 @@ test.describe('閒置提醒（桌面）', () => {
     await expect(section.getByTestId('idle-count')).toHaveText('1');
   });
 
+  test('封存沒成功的會列名稱、保留勾選，按「重試」再送一次', async ({ page }) => {
+    await open(page, '#/inbox');
+    // 第一次封存 s-web 時讓假後端丟錯，之後恢復正常。
+    await patch(
+      page,
+      `const original = backend.updateSession.bind(backend);
+       let failOnce = true;
+       backend.updateSession = async (id, patch) => {
+         if (id === 's-web' && patch.archived && failOnce) {
+           failOnce = false;
+           throw new Error('hub 暫時連不上');
+         }
+         return original(id, patch);
+       };`,
+    );
+    const section = page.getByTestId('idle-section');
+    await section.getByTestId('idle-toggle').click();
+    await section.getByTestId('idle-select-all').click();
+    await section.getByTestId('idle-archive').click();
+    await page.getByTestId('idle-confirm-do').click();
+    await expect(section).toContainText('1 個沒封存成功（Nav tweaks）');
+    await expect(section.getByTestId('idle-pick-s-web')).toBeChecked();
+    const retry = section.getByTestId('idle-retry');
+    await expect(retry).toHaveText('重試沒成功的 1 個');
+    await retry.click();
+    await expect(section.getByTestId('idle-done')).toContainText('已封存 1 個');
+    await expect(section.getByTestId('idle-retry')).toHaveCount(0);
+    await expect(page.locator('.react-flow__node[data-id="s-web"]')).toHaveCount(0);
+  });
+
   test('跟著收件匣選的分頁範圍；設定改天數後清單跟著變', async ({ page }) => {
     await open(page, '#/canvas');
     // 開第二個分頁：s-web 留在「主要」。

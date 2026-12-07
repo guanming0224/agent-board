@@ -1670,7 +1670,7 @@ GM：session 一多，做完沒收的混在「等你回覆」裡。收件匣列�
 - **N**：`Settings.idleDays`（整數 1–90，預設 3，`IDLE_DAYS_*`）。存在既有 settings 表的 `idleDays` 鍵，不升 schema；舊設定沒有這個鍵＝3。owner 在「設定 → Session 與額度 → 卡住判定」那一區改（`settings-idle-days`），`SettingsPatch` 驗證範圍（超出 400）。一般使用者讀 **`GET /api/idle`**（auth user）→ `{ days }`；舊 hub 沒有這條（404）＝網頁用 3。網頁讀一次記在 `idle/store.ts`，owner 存設定成功時直接更新。
 - **顯示**（`idle/IdleSection.tsx`）：收件匣「等你處理」頁最底下（桌機抽屜 `InboxBoard`、手機 `InboxPage` 都有），標題「閒置 N 天以上（k）」，**預設收起**（`idle-toggle`，`aria-expanded`）。沒有閒置的就整區不出現。跟著收件匣選的分頁範圍（§30 的 `useInScope`，歸屬同 `zoneOfSession`）。每列：勾選框、名稱（遮蔽模式照遮）、所在分頁（兩個以上分頁才顯示）、「閒置 n 天」（無條件捨去）。閒最久的排前面。
 - **不能在這裡封存**：團隊**隊長**（任何團隊裡 role 是 `lead`）照列、勾選框停用、寫「請到團隊工作台處理」；執行中、啟動中、排隊中的本來就不算閒置。「全選」只選得到可以封存的。
-- **封存**：「封存選取的（n）」→ 確認框（`idle-confirm`）列出名單；有還沒結束的寫「會先停止」、按鈕變「停止並封存」（danger）；一律寫「封存可以還原：設定 → 封存 → 還原，對話紀錄都留著；交接規則會被暫停」。確認後**逐一呼叫既有的單筆 API** `PATCH /api/sessions/:id { archived: true }`（和畫布卡片選單同一條路，§9.1 的停止、暫停規則、audit `session.archive` 照舊；hub 沒有批次封存 API，這次也不加）。完成後顯示「已封存 n 個」與「到設定 → 封存還原」連結；有失敗的寫幾個沒成功與第一個原因。不推播。
+- **封存**：「封存選取的（n）」→ 確認框（`idle-confirm`）列出名單；有還沒結束的寫「會先停止」、按鈕變「停止並封存」（danger）；一律寫「封存可以還原：設定 → 封存 → 還原，對話紀錄都留著；交接規則會被暫停」。確認後**逐一呼叫既有的單筆 API** `PATCH /api/sessions/:id { archived: true }`（和畫布卡片選單同一條路，§9.1 的停止、暫停規則、audit `session.archive` 照舊；hub 沒有批次封存 API，這次也不加）。完成後顯示「已封存 n 個」與「到設定 → 封存還原」連結；有失敗的寫幾個沒成功、哪幾個（名稱）與第一個原因，失敗的保留勾選，旁邊出現「重試沒成功的 n 個」（`idle-retry`，只送仍然閒置可封存的；2026-12-07 補）。不推播。
 - 按鈕：桌面 `.sm`（32），手機 `.touch`／觸控媒體查詢（44）；摺疊鈕與每列在手機至少 44 高。
 - demo：`Nav tweaks`（s-web，失聯）最後輸出 4 天前，是預設 3 天的示範。
 - 測試：`idle/model.test.ts`、`hub/src/test/summary.test.ts`（`/api/idle`、`idleDays` 範圍）、`e2e/flows-idle-summary.spec.ts`。

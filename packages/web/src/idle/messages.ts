@@ -20,7 +20,9 @@ export const zhTW: Record<string, string> = {
   'idle.confirm.cancel': '取消',
   'idle.done': '已封存 {n} 個。',
   'idle.restoreLink': '到「設定 → 封存」還原',
-  'idle.failed': '{n} 個沒封存成功：{detail}',
+  'idle.failed': '{n} 個沒封存成功（{names}）：{detail}',
+  'idle.retry': '重試沒成功的 {n} 個',
+  'idle.sep': '、',
   'idle.busy': '封存中…',
   'idle.settings.label': '閒置提醒：超過幾天沒動靜（1–90 天）',
   'idle.settings.hint':
@@ -48,7 +50,9 @@ export const en: Record<string, string> = {
   'idle.confirm.cancel': 'Cancel',
   'idle.done': 'Archived {n}.',
   'idle.restoreLink': 'Restore in Settings → Archived',
-  'idle.failed': '{n} could not be archived: {detail}',
+  'idle.failed': '{n} could not be archived ({names}): {detail}',
+  'idle.retry': 'Retry {n} failed',
+  'idle.sep': ', ',
   'idle.busy': 'Archiving…',
   'idle.settings.label': 'Idle reminder: days without activity (1–90)',
   'idle.settings.hint':
