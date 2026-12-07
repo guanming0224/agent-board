@@ -730,6 +730,9 @@ export class ReleaseManager {
   private async download(repo: string, version: string, cacheDir: string): Promise<string | null> {
     const temp = join(cacheDir, `.download-${version}-${randomBytes(4).toString('hex')}`);
     await mkdir(temp, { recursive: true, mode: 0o700 });
+    // 簽章（§21.13）：釘了公鑰才抓 .sig。沒釘時 gh 指令和以前完全一樣（舊 Release 沒有 .sig，
+    // 不依賴「某個 --pattern 對不到時 gh 仍成功」這個沒實測過的行為）；釘了而 .sig 不存在，gh 失敗或檔案缺都拒絕。
+    const keys = this.deps.signingKeys ?? PINNED_RELEASE_KEYS;
     try {
       const result = await this.deps.gh(
         [
@@ -743,8 +746,7 @@ export class ReleaseManager {
           '--clobber',
           '--pattern',
           'SHA256SUMS',
-          '--pattern',
-          SIGNATURE_ASSET,
+          ...(keys.length > 0 ? ['--pattern', SIGNATURE_ASSET] : []),
           ...RELEASE_PLATFORMS.flatMap((p) => ['--pattern', releaseAssetName(version, p)]),
         ],
         { timeoutMs: GH_DOWNLOAD_TIMEOUT_MS },
@@ -757,8 +759,7 @@ export class ReleaseManager {
       } catch {
         return 'SHA256SUMS missing';
       }
-      // 簽章（§21.13）：釘了公鑰就一定要有 .sig 而且驗過，沒有退回只驗 SHA-256 的路（刪掉 .sig 不能降級）。
-      const keys = this.deps.signingKeys ?? PINNED_RELEASE_KEYS;
+      // 釘了公鑰就一定要有 .sig 而且驗過，沒有退回只驗 SHA-256 的路（刪掉 .sig 不能降級）。
       let signedBy: string | null = null;
       if (keys.length > 0) {
         let signature: string;
